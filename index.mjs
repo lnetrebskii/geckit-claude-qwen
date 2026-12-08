@@ -1,0 +1,3007 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// src/provider.mjs
+import { execFile as execFile4 } from "node:child_process";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { createInterface as createInterface4 } from "node:readline";
+import { mkdir as mkdir2, mkdtemp, open as open5, rm as rm3, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
+import { homedir as homedir7, tmpdir } from "node:os";
+import { join as join7 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+// src/claude-runtime.mjs
+var claude_runtime_exports = {};
+__export(claude_runtime_exports, {
+  OFF_PLAN: () => OFF_PLAN,
+  claudeAccount: () => claudeAccount,
+  claudeCommand: () => claudeCommand,
+  claudeFile: () => claudeFile,
+  claudeModels: () => claudeModels,
+  claudeProgram: () => claudeProgram,
+  claudeState: () => claudeState,
+  deleteClaude: () => deleteClaude,
+  everyClaude: () => everyClaude,
+  forkPoint: () => forkPoint,
+  listClaude: () => listClaude,
+  planOnly: () => planOnly,
+  readBrowsers: () => readBrowsers,
+  readClaude: () => readClaude,
+  readClaudeSession: () => readClaudeSession,
+  readGoal: () => readGoal,
+  readLinks: () => readLinks,
+  readMcp: () => readMcp,
+  readRecentClaudeSession: () => readRecentClaudeSession,
+  searchClaude: () => searchClaude,
+  setQwenEnv: () => setQwenEnv
+});
+import { createRequire as geckitCreateRequire } from "node:module";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, isAbsolute, join } from "node:path";
+import { isAbsolute as isAbsolute2, relative, resolve, sep } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { basename } from "node:path";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { open, readdir, realpath, rm, stat } from "node:fs/promises";
+import { homedir as homedir3 } from "node:os";
+import { join as join2 } from "node:path";
+import { spawn as spawn2 } from "node:child_process";
+import { createInterface as createInterface2 } from "node:readline";
+import { spawn as spawn3 } from "node:child_process";
+import { homedir as homedir4 } from "node:os";
+import { createInterface as createInterface3 } from "node:readline";
+import { open as open2, readdir as readdir2, stat as stat2 } from "node:fs/promises";
+import { join as join3 } from "node:path";
+var require2 = geckitCreateRequire(import.meta.url);
+var OFF_PLAN = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY"
+];
+var qwenOverlay = void 0;
+function setQwenEnv(vars) {
+  qwenOverlay = vars;
+}
+function planOnly(env = process.env) {
+  const kept2 = { ...env };
+  for (const name of OFF_PLAN) delete kept2[name];
+  const key = pathKey(kept2);
+  const extra = WINDOWS ? [join(homedir(), ".local", "bin")] : [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+  const path = (kept2[key] ?? "").split(delimiter);
+  kept2[key] = [...path, ...extra.filter((one) => !path.includes(one))].filter((one) => one !== "").join(delimiter);
+  if (qwenOverlay !== void 0) Object.assign(kept2, qwenOverlay);
+  return kept2;
+}
+var WINDOWS = process.platform === "win32";
+var pathKey = (env) => Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+function claudeCommand(env = planOnly()) {
+  if (!WINDOWS) return "claude";
+  for (const dir of (env[pathKey(env)] ?? "").split(delimiter)) {
+    if (dir === "") continue;
+    const exe = join(dir, "claude.exe");
+    if (existsSync(exe)) return exe;
+    const shimmed = join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
+    if (existsSync(join(dir, "claude.cmd")) && existsSync(shimmed)) return shimmed;
+  }
+  return "claude";
+}
+var string = (value) => typeof value === "string" ? value : "";
+var planName = (plan2) => plan2 === "" ? "" : plan2.slice(0, 1).toUpperCase() + plan2.slice(1).replace(/[_-]+/g, " ");
+function whoFrom(orgId, email) {
+  if (orgId === void 0 || orgId === "" || email === void 0 || email === "") return void 0;
+  return createHash("sha256").update(`${orgId}
+${email}`).digest("hex").slice(0, 16);
+}
+var printed = (args) => new Promise((done) => {
+  const env = planOnly();
+  execFile(claudeCommand(env), [...args], { cwd: homedir(), timeout: 15e3, env, windowsHide: true }, (error, stdout) => {
+    const code = error?.code;
+    done(typeof code === "string" ? void 0 : stdout);
+  });
+});
+async function claudeAccount() {
+  const out = await printed(["auth", "status"]);
+  return out === void 0 ? { here: false, signedIn: void 0 } : accountFrom(out);
+}
+function accountFrom(out) {
+  try {
+    const said = JSON.parse(out);
+    if (said["loggedIn"] !== true) return { here: true, signedIn: false };
+    const plan2 = planName(string(said["subscriptionType"]));
+    const who = whoFrom(string(said["orgId"]) || void 0, string(said["email"]) || void 0);
+    return { here: true, signedIn: true, ...plan2 === "" ? { key: true } : { plan: plan2 }, ...who === void 0 ? {} : { who } };
+  } catch {
+    return { here: true, signedIn: void 0 };
+  }
+}
+function versionOf(printed2) {
+  return /^\s*(\d+\.\d+\.\d+\S*)/.exec(printed2)?.[1];
+}
+function installedBy(path) {
+  const where = path.replaceAll("\\", "/");
+  if (/\/(Caskroom|Cellar)\//.test(where)) return "Homebrew";
+  if (where.includes("/node_modules/@anthropic-ai/claude-code/")) return "npm";
+  if (/\/\.local\/(share\/claude\/|bin\/claude)/.test(where)) return "the native installer";
+  return void 0;
+}
+function programPath(env) {
+  const command = claudeCommand(env);
+  const found = isAbsolute(command) ? command : (env[pathKey(env)] ?? "").split(delimiter).filter((dir) => dir !== "").map((dir) => join(dir, command)).find((one) => existsSync(one));
+  if (found === void 0) return void 0;
+  try {
+    return realpathSync(found);
+  } catch {
+    return found;
+  }
+}
+async function claudeProgram() {
+  const version = versionOf(await printed(["--version"]) ?? "");
+  if (version === void 0) return void 0;
+  const path = programPath(planOnly());
+  const from = path === void 0 ? void 0 : installedBy(path);
+  return { version, ...from === void 0 ? {} : { from }, ...path === void 0 ? {} : { path } };
+}
+var askId = (request, index) => index === 0 ? request : `${request}#${String(index)}`;
+var cardId = (ask) => `card:${ask}`;
+function within(root, path) {
+  if (path === "") return void 0;
+  const inside = relative(root, resolve(root, path));
+  if (inside === "" || inside.startsWith("..") || isAbsolute2(inside)) return void 0;
+  return inside.split(sep).join("/");
+}
+function filesAmong(root, paths) {
+  const found = [];
+  for (const path of paths) {
+    const inside = within(root, path);
+    if (inside !== void 0 && !found.includes(inside)) found.push(inside);
+  }
+  return found;
+}
+var modelVersion = (id) => {
+  const match = /^(?:claude-[a-z]+-|gpt-)(\d+)(?:[-.](\d+))?(?:-|\[|$)/.exec(id);
+  return match === null ? void 0 : [match[1], match[2]].filter((part) => part !== void 0).join(".");
+};
+var jsonObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+function elicitationSummary(answer) {
+  let parsed;
+  try {
+    parsed = JSON.parse(answer);
+  } catch {
+    return "Cancelled";
+  }
+  switch (jsonObject(parsed)?.["action"]) {
+    case "accept":
+      return jsonObject(parsed)?.["remember"] === true ? "Accepted for this conversation" : "Accepted";
+    case "decline":
+      return "Declined";
+    default:
+      return "Cancelled";
+  }
+}
+var sentence = (doing) => doing.charAt(0).toUpperCase() + doing.slice(1);
+function shown(root, path) {
+  const inside = within(root, path);
+  if (inside !== void 0) return inside;
+  const home = homedir2();
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+var text = (value) => typeof value === "string" ? value : "";
+function firstLine(said, most = 120) {
+  const line = said.split("\n").map((one) => one.trim()).find((one) => one !== "") ?? "";
+  return line.length > most ? `${line.slice(0, most - 1).trimEnd()}...` : line;
+}
+function plain(said) {
+  return said.replace(/^\s*(```|~~~).*$/gm, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|~~|`/g, "").replace(/^\s*(#{1,6}|>|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/gm, "");
+}
+var saidLine = (said, most) => firstLine(plain(said), most);
+var literal = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function tidy(command, root) {
+  const folder = root.replace(/\/+$/, "");
+  const named = `(?:${literal(folder)}|"${literal(folder)}"|'${literal(folder)}')`;
+  const home = homedir2();
+  return command.trim().replace(new RegExp(`^cd\\s+${named}/?\\s*(?:&&|;)\\s*`), "").split(`${folder}/`).join("").split(folder).join(".").split(`${home}/`).join("~/");
+}
+var host = (url) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+var about = (root, path) => {
+  const inside = within(root, path);
+  return inside === void 0 ? {} : { path: inside };
+};
+function claudeLine(tool, input, root) {
+  const path = text(input["file_path"]) || text(input["notebook_path"]) || text(input["path"]);
+  switch (tool) {
+    case "Read": {
+      if (/\/tasks\/[a-z0-9]+\.output$/.test(path) && within(root, path) === void 0) {
+        return { done: "Read what a background task printed", doing: "reading what a background task printed" };
+      }
+      const name = shown(root, path);
+      return { done: `Read ${name}`, doing: `reading ${name}`, ...about(root, path) };
+    }
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit": {
+      const name = shown(root, path);
+      return { done: `Changed ${name}`, doing: `changing ${name}`, ...about(root, path) };
+    }
+    case "Bash":
+    case "PowerShell": {
+      const command = firstLine(tidy(text(input["command"]), root));
+      if (input["run_in_background"] === true) {
+        return { done: `Started in the background: ${command}`, doing: `starting in the background: ${command}` };
+      }
+      return { done: `Ran ${command}`, doing: `running ${command}` };
+    }
+    case "Monitor": {
+      const what = firstLine(text(input["description"]) || tidy(text(input["command"]), root), 80);
+      return { done: `Watching in the background: ${what}`, doing: `starting to watch: ${what}` };
+    }
+    case "TaskStop":
+    case "KillShell":
+      return { done: "Stopped a background task", doing: "stopping a background task" };
+    case "TaskOutput":
+    case "BashOutput":
+      return { done: "Read what a background task printed", doing: "reading what a background task printed" };
+    case "Grep": {
+      const pattern = text(input["pattern"]);
+      return { done: `Searched the folder for ${pattern}`, doing: `searching for ${pattern}` };
+    }
+    case "Glob": {
+      const pattern = text(input["pattern"]);
+      return { done: `Looked for ${pattern}`, doing: `looking for ${pattern}` };
+    }
+    case "WebFetch": {
+      const where = host(text(input["url"]));
+      return { done: `Opened ${where}`, doing: `opening ${where}` };
+    }
+    case "WebSearch": {
+      const query = text(input["query"]);
+      return { done: `Searched the web for ${query}`, doing: `searching the web for ${query}` };
+    }
+    case "Task":
+    case "Agent": {
+      const what = firstLine(text(input["description"]) || text(input["prompt"]), 80);
+      if (input["run_in_background"] === true) {
+        return { done: `Handed off in the background: ${what}`, doing: `handing off in the background: ${what}` };
+      }
+      return { done: `Handed off: ${what}`, doing: `handing off: ${what}` };
+    }
+    case "Skill": {
+      const skill = text(input["skill"]);
+      return { done: `Used the ${skill} skill`, doing: `using the ${skill} skill` };
+    }
+    case "AskUserQuestion":
+    case "ExitPlanMode":
+    case "EnterPlanMode":
+    case "TodoWrite":
+    case "TaskCreate":
+    case "TaskUpdate":
+    case "TaskGet":
+    case "TaskList":
+    case "ToolSearch":
+      return void 0;
+    default: {
+      const parts = /^mcp__(.+?)__(.+)$/.exec(tool);
+      const name = parts === null ? tool : `${parts[2] ?? tool} from ${parts[1] ?? ""}`;
+      return { done: `Used ${name}`, doing: `using ${name}` };
+    }
+  }
+}
+var movedLine = (input, root) => `Moved to the background: ${firstLine(tidy(text(input["command"]), root))}`;
+function wantedFromClaude(tool, input) {
+  const path = text(input["file_path"]) || text(input["notebook_path"]);
+  switch (tool) {
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      return { kind: "write", paths: [path] };
+    case "Bash":
+    case "PowerShell":
+      return { kind: "command", command: text(input["command"]) };
+    case "WebFetch":
+      return { kind: "web", url: text(input["url"]) };
+    case "WebSearch":
+      return { kind: "web", url: text(input["query"]) };
+    case "Read":
+      return { kind: "read", path: path || text(input["path"]) };
+    case "Grep":
+    case "Glob":
+      return { kind: "read", path: text(input["path"]) };
+    case "ExitPlanMode":
+      return { kind: "start", plan: text(input["plan"]) };
+    case "AskUserQuestion":
+      return questionsFromClaude(input)[0] ?? { kind: "question", question: "", choices: [] };
+    default:
+      return { kind: "other", tool, detail: JSON.stringify(input, void 0, 2) };
+  }
+}
+function questionsFromClaude(input) {
+  const questions = Array.isArray(input["questions"]) ? input["questions"] : [];
+  return questions.map((raw) => {
+    const one = raw ?? {};
+    const options = Array.isArray(one["options"]) ? one["options"] : [];
+    return {
+      kind: "question",
+      question: text(one["question"]),
+      choices: options.map((option) => text(option["label"])).filter((label) => label !== "")
+    };
+  });
+}
+function cardFor(wanted, root) {
+  const folder = `in ${basename(root)}`;
+  switch (wanted.kind) {
+    case "command":
+      return { kind: "permission", title: "Wants to run a command", detail: wanted.command, where: folder };
+    case "write": {
+      const inside = wanted.paths.map((path) => within(root, path));
+      if (inside.every((path) => path !== void 0)) {
+        return { kind: "permission", title: `Wants to change ${inside.join(", ")}` };
+      }
+      return {
+        kind: "permission",
+        title: "Wants to change a file",
+        detail: wanted.paths.map((path) => shown(root, path)).join("\n"),
+        where: "Outside this folder"
+      };
+    }
+    case "read": {
+      const inside = within(root, wanted.path);
+      if (inside !== void 0) return { kind: "permission", title: `Wants to read ${inside}` };
+      return {
+        kind: "permission",
+        title: "Wants to read a file",
+        detail: shown(root, wanted.path),
+        where: "Outside this folder"
+      };
+    }
+    case "web":
+      return { kind: "permission", title: "Wants to open a web page", detail: wanted.url };
+    case "question":
+      return { kind: "question", title: wanted.question, choices: wanted.choices };
+    case "elicitation":
+      return { kind: "elicitation", title: wanted.message, where: `Requested by ${wanted.serverName}`, elicitation: wanted };
+    case "start":
+      return { kind: "start", title: "Wants to start making these changes", detail: wanted.plan };
+    case "other":
+      return { kind: "permission", title: `Wants to use ${wanted.tool}`, detail: wanted.detail };
+  }
+}
+function subject(wanted, root) {
+  switch (wanted.kind) {
+    case "command":
+      return firstLine(tidy(wanted.command, root));
+    case "write":
+      return wanted.paths.map((path) => shown(root, path)).join(", ");
+    case "read":
+      return shown(root, wanted.path);
+    case "web":
+      return wanted.url;
+    case "start":
+      return "making changes";
+    case "question":
+      return wanted.question;
+    case "elicitation":
+      return wanted.message;
+    case "other":
+      return wanted.tool;
+  }
+}
+function answeredLine(wanted, answer, root) {
+  if (wanted.kind === "elicitation") return `${elicitationSummary(answer)}: ${wanted.message}`;
+  if (wanted.kind === "question") return `Answered: ${answer}`;
+  const what = subject(wanted, root);
+  if (answer === "once") return `Allowed: ${what}`;
+  if (answer === "session") return `Allowed for this session: ${what}`;
+  return `Not allowed: ${what}`;
+}
+var SUMMARISED = "Earlier messages were summarised by Claude Code.";
+var goalEnded = (condition, met) => met ? `Goal met: ${condition}` : `Goal given up, the check found it cannot be met: ${condition}`;
+var STOPPED = "Stopped.";
+var PICTURES = 24e6;
+function claudeState(root) {
+  return {
+    root,
+    tools: /* @__PURE__ */ new Map(),
+    open: void 0,
+    grown: "",
+    seq: 0,
+    wrote: [],
+    thought: false,
+    interrupted: false,
+    synthetic: void 0,
+    hookBlocked: void 0,
+    limit: void 0,
+    summarised: void 0,
+    backgrounded: /* @__PURE__ */ new Set(),
+    tasks: /* @__PURE__ */ new Map(),
+    uses: /* @__PURE__ */ new Map(),
+    budget: { left: PICTURES }
+  };
+}
+var string2 = (value) => typeof value === "string" ? value : "";
+var object = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var list = (value) => Array.isArray(value) ? value : [];
+var MOST = 4e3;
+var WRITES = /* @__PURE__ */ new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+var COMMANDS = /* @__PURE__ */ new Set(["Bash", "PowerShell"]);
+function picturesIn(content2, budget) {
+  const out = [];
+  for (const block of list(content2)) {
+    const one = object(block);
+    if (string2(one["type"]) !== "image") continue;
+    const source = object(one["source"]);
+    const data = string2(source["data"]);
+    if (string2(source["type"]) !== "base64" || data === "" || data.length > budget.left) continue;
+    budget.left -= data.length;
+    out.push({ media: string2(source["media_type"]) || "image/png", data });
+  }
+  return out;
+}
+function resultText(content2) {
+  if (typeof content2 === "string") return content2;
+  return list(content2).map((block) => string2(object(block)["text"])).filter((part) => part !== "").join("\n");
+}
+var clipped = (body) => body.length > MOST ? `${body.slice(0, MOST)}
+... (${String(body.length - MOST)} more characters)` : body;
+var NOT_SAID = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification|user-prompt-submit-hook)|Caveat:)/;
+var INTERRUPTED = /^\[Request interrupted by user/;
+var SUMMARY_HEAD = /^This session is being continued[^\n]*\n+Summary:\n/;
+var HELD = /^Stop hook feedback:\n\[([\s\S]*?)\]: ([\s\S]*)$/;
+var HOOK_BLOCKED = "Blocked by hook.";
+var hookBlock = (text2) => /^(UserPromptSubmit operation blocked by hook:|Operation stopped by hook(?::|$))/.test(text2) ? text2.split("\n\nOriginal prompt:")[0]?.trim() : void 0;
+var TASK_NOTIFICATION = /^\s*<task-notification>([\s\S]*)<\/task-notification>\s*$/;
+var tagged = (body, tag2) => new RegExp(`<${tag2}>([\\s\\S]*?)</${tag2}>`).exec(body)?.[1]?.trim() ?? "";
+function taskNote(id, status, summary) {
+  if (id === "" || summary === "" || status === "stopped" || status === "killed") return void 0;
+  return { kind: "note", id: `task:${id}`, note: "task", text: summary };
+}
+var ENDED = {
+  completed: "completed",
+  failed: "failed",
+  stopped: "stopped",
+  killed: "stopped"
+};
+var WRITES_TO = /(?:Output is being written to|output_file): (\S+?)\.?(?:\s|$)/;
+function keepTask(state, out, task) {
+  state.tasks.set(task.id, task);
+  if (state.backgrounded.has(task.id)) out.signals.push({ kind: "task", task });
+}
+var BASH_INPUT = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/;
+var BASH_OUTPUT = /^\s*<bash-stdout>([\s\S]*)<\/bash-stdout>\s*<bash-stderr>([\s\S]*)<\/bash-stderr>\s*$/;
+var textsOf = (content2) => typeof content2 === "string" ? [content2] : list(content2).map(object).filter((block) => string2(block["type"]) === "text").map((block) => string2(block["text"]));
+var REFUSED = "The person reading said no to this. Do not try it another way; say what you would have done instead.";
+var AGAIN = "The person changed how this session may act while this was waiting. Make the same tool call again, unchanged.";
+var refused = (said) => said.includes(REFUSED) || said.startsWith("The user doesn't want to proceed with this tool use");
+var SIGNED_OUT = /\/login|not logged in|invalid api key|authenticat|unauthori[sz]ed|oauth token/i;
+var LIMIT = /usage limit|hit your limit|limit reached|rate limit/i;
+function empty() {
+  return { items: [], gone: [], signals: [] };
+}
+function flush(state, out) {
+  if (state.wrote.length > 0) {
+    state.seq += 1;
+    out.items.push({ kind: "wrote", id: `wrote:${String(state.seq)}`, paths: state.wrote });
+  }
+  state.wrote = [];
+  state.thought = false;
+}
+function stamped(entry) {
+  const at2 = Date.parse(string2(entry["timestamp"]));
+  return Number.isNaN(at2) ? {} : { at: at2 };
+}
+function assistantBlocks(state, message, out) {
+  const inner = object(message["message"]);
+  const id = string2(message["uuid"]);
+  const synthetic = string2(inner["model"]) === "<synthetic>";
+  for (const [index, raw] of list(inner["content"]).entries()) {
+    const block = object(raw);
+    const kind = string2(block["type"]);
+    const item = `${id}:${String(index)}`;
+    if (kind === "text") {
+      const text2 = string2(block["text"]);
+      if (state.open !== void 0) {
+        out.gone.push(state.open);
+        state.open = void 0;
+        state.grown = "";
+      }
+      if (text2.trim() === "") continue;
+      if (synthetic) {
+        state.synthetic = text2;
+        continue;
+      }
+      out.items.push({ kind: "theirs", id: item, text: text2, ...stamped(message) });
+      out.signals.push({ kind: "said", text: text2 });
+      continue;
+    }
+    if (kind === "thinking") {
+      const text2 = string2(block["thinking"]);
+      if (text2 === "" && state.thought) continue;
+      state.thought = true;
+      out.items.push({ kind: "thought", id: item, text: text2 });
+      continue;
+    }
+    if (kind !== "tool_use") continue;
+    const tool = string2(block["name"]);
+    const use = string2(block["id"]);
+    const input = object(block["input"]);
+    if (WRITES.has(tool)) {
+      const path = string2(input["file_path"]) || string2(input["notebook_path"]);
+      if (path !== "") out.signals.push({ kind: "writing", paths: [path] });
+    }
+    const line = claudeLine(tool, input, state.root);
+    if (line === void 0) {
+      state.tools.set(use, { item: { kind: "did", id: use, what: "" }, tool, input });
+      continue;
+    }
+    const did = {
+      kind: "did",
+      id: use,
+      what: line.done,
+      ...line.path === void 0 ? {} : { path: line.path }
+    };
+    state.tools.set(use, { item: did, tool, input });
+    out.items.push({ ...did, what: sentence(line.doing), live: true });
+    out.signals.push({ kind: "doing", what: line.doing });
+  }
+}
+function toolResults(state, message, out) {
+  let any = false;
+  for (const raw of list(object(message["message"])["content"])) {
+    const block = object(raw);
+    if (string2(block["type"]) !== "tool_result") continue;
+    any = true;
+    const use = string2(block["tool_use_id"]);
+    const doing = state.tools.get(use);
+    if (doing === void 0) continue;
+    state.tools.delete(use);
+    const said = resultText(block["content"]);
+    const failed = block["is_error"] === true;
+    const task = state.tasks.get(state.uses.get(use) ?? "");
+    if (task !== void 0) {
+      const output = string2(object(message["tool_use_result"])["outputFile"]) || WRITES_TO.exec(said)?.[1];
+      if (output !== void 0 && output !== "") keepTask(state, out, { ...task, output });
+    }
+    if (doing.tool === "AskUserQuestion") {
+      const answers = object(object(message["tool_use_result"] ?? message["toolUseResult"])["answers"]);
+      for (const [index, wanted] of questionsFromClaude(doing.input).entries()) {
+        const answer = wanted.kind === "question" ? string2(answers[wanted.question]) : "";
+        out.items.push({
+          kind: "card",
+          id: cardId(askId(use, index)),
+          card: { ...cardFor(wanted, state.root), answered: answeredLine(wanted, answer || "Nothing", state.root) }
+        });
+      }
+      continue;
+    }
+    if (doing.tool === "ExitPlanMode") {
+      const wanted = wantedFromClaude(doing.tool, doing.input);
+      out.items.push({
+        kind: "card",
+        id: cardId(use),
+        card: { ...cardFor(wanted, state.root), answered: answeredLine(wanted, failed ? "no" : "once", state.root) }
+      });
+      continue;
+    }
+    if (failed && said.includes(AGAIN)) {
+      out.gone.push(use);
+      continue;
+    }
+    if (failed && refused(said)) {
+      const wanted = wantedFromClaude(doing.tool, doing.input);
+      out.gone.push(use);
+      out.items.push({
+        kind: "card",
+        id: cardId(use),
+        card: { ...cardFor(wanted, state.root), answered: answeredLine(wanted, "no", state.root) }
+      });
+      continue;
+    }
+    if (doing.item.what === "") continue;
+    if (WRITES.has(doing.tool) && !failed) {
+      const path = string2(doing.input["file_path"]) || string2(doing.input["notebook_path"]);
+      for (const file of filesAmong(state.root, [path])) {
+        if (!state.wrote.includes(file)) state.wrote = [...state.wrote, file];
+      }
+    }
+    const moved = COMMANDS.has(doing.tool) && object(message["tool_use_result"])["backgroundedByUser"] === true;
+    const detail = COMMANDS.has(doing.tool) ? clipped(`$ ${string2(doing.input["command"])}
+${said}`.trimEnd()) : WRITES.has(doing.tool) || doing.tool === "Read" ? failed ? clipped(said) : void 0 : said === "" ? void 0 : clipped(said);
+    const pictures = picturesIn(block["content"], state.budget);
+    const { live: _live, ...rest } = doing.item;
+    out.items.push({
+      ...rest,
+      ...moved ? { what: movedLine(doing.input, state.root) } : {},
+      ...detail === void 0 ? {} : { detail },
+      ...pictures.length === 0 ? {} : { images: pictures }
+    });
+  }
+  return any;
+}
+function contextOf(entry) {
+  const usage = object(object(entry["message"])["usage"]);
+  const count = (key) => typeof usage[key] === "number" ? usage[key] : 0;
+  const used = count("input_tokens") + count("cache_creation_input_tokens") + count("cache_read_input_tokens") + count("output_tokens");
+  return used === 0 ? void 0 : used;
+}
+function lastContext(entries) {
+  for (const entry of [...entries].reverse()) {
+    if (string2(entry["type"]) !== "assistant" || entry["isSidechain"] === true) continue;
+    if (string2(object(entry["message"])["model"]) === "<synthetic>") continue;
+    const used = contextOf(entry);
+    if (used !== void 0) return used;
+  }
+  return void 0;
+}
+function costOf(entries) {
+  const runs = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    const total = entry["totalCostUSD"];
+    if (string2(entry["type"]) === "cost-state" && typeof total === "number") runs.set(entry["startTime"], total);
+  }
+  return runs.size === 0 ? void 0 : [...runs.values()].reduce((sum, run) => sum + run, 0);
+}
+function planWindow(value) {
+  const window = object(value);
+  const part = window["utilization"];
+  const at2 = window["resetsAt"];
+  return typeof part === "number" && typeof at2 === "number" ? { part, resetsAt: at2 * 1e3 } : void 0;
+}
+function plan(fiveHour, sevenDay) {
+  if (fiveHour === void 0 && sevenDay === void 0) return void 0;
+  return { ...fiveHour === void 0 ? {} : { fiveHour }, ...sevenDay === void 0 ? {} : { sevenDay } };
+}
+function readClaude(state, message) {
+  const out = empty();
+  const type = string2(message["type"]);
+  if (message["parent_tool_use_id"] !== void 0 && message["parent_tool_use_id"] !== null) {
+    return out;
+  }
+  if (type === "system") {
+    const subtype = string2(message["subtype"]);
+    const blocked = hookBlock(string2(message["content"]));
+    if (blocked !== void 0) {
+      state.hookBlocked = blocked;
+      out.signals.push({ kind: "ended", how: "blocked", text: blocked });
+    } else if (subtype === "hook_response" && string2(message["hook_event"]) === "UserPromptSubmit") {
+      let decision = {};
+      try {
+        decision = object(JSON.parse(string2(message["stdout"])));
+      } catch {
+      }
+      if (message["exit_code"] === 2 || decision["decision"] === "block" || decision["continue"] === false) {
+        state.hookBlocked = `UserPromptSubmit operation blocked by hook:
+${string2(message["hook_name"])}
+${string2(decision["stopReason"]) || string2(decision["reason"]) || string2(message["stderr"]) || string2(message["output"])}`.trim();
+      }
+    } else if (subtype === "init") {
+      const model = string2(message["model"]);
+      const mode = string2(message["permissionMode"]);
+      out.signals.push({
+        kind: "started",
+        session: string2(message["session_id"]),
+        // 'none' on a plan. A build that does not say is not taken for a key.
+        key: !["", "none"].includes(string2(message["apiKeySource"])),
+        ...model === "" ? {} : { model },
+        ...mode === "" ? {} : { mode }
+      });
+    } else if (subtype === "compact_boundary") {
+      state.seq += 1;
+      state.summarised = `summarised:${String(state.seq)}`;
+      out.items.push({ kind: "note", id: state.summarised, note: "summarised", text: SUMMARISED });
+      const left = object(message["compact_metadata"])["post_tokens"];
+      if (typeof left === "number") out.signals.push({ kind: "spend", used: left });
+    } else if (subtype === "status" && string2(message["permissionMode"]) !== "") {
+      out.signals.push({ kind: "mode", mode: string2(message["permissionMode"]) });
+    } else if (subtype === "background_tasks_changed") {
+      for (const raw of list(message["tasks"])) {
+        const listed = object(raw);
+        const id = string2(listed["task_id"]);
+        if (state.backgrounded.has(id) && state.tasks.has(id)) continue;
+        state.backgrounded.add(id);
+        const kind = string2(listed["task_type"]);
+        keepTask(
+          state,
+          out,
+          state.tasks.get(id) ?? { id, kind, what: string2(listed["description"]), status: "running", started: Date.now() }
+        );
+      }
+    } else if (subtype === "task_started") {
+      const id = string2(message["task_id"]);
+      const use = string2(message["tool_use_id"]);
+      const doing = state.tools.get(use);
+      const command = string2(doing?.input["command"]);
+      state.uses.set(use, id);
+      if (message["is_backgrounded"] === true) state.backgrounded.add(id);
+      keepTask(state, out, {
+        started: Date.now(),
+        ...state.tasks.get(id),
+        id,
+        kind: doing?.tool === "Monitor" ? "monitor" : string2(message["task_type"]),
+        what: string2(message["description"]),
+        status: "running",
+        ...command === "" ? {} : { command },
+        ...use === "" ? {} : { use }
+      });
+      if (message["is_backgrounded"] !== true && doing !== void 0 && COMMANDS.has(doing.tool)) {
+        const line = claudeLine(doing.tool, doing.input, state.root);
+        if (line !== void 0) out.items.push({ ...doing.item, what: sentence(line.doing), live: true, lasting: true });
+      }
+    } else if (subtype === "task_updated") {
+      const id = string2(message["task_id"]);
+      const patch = object(message["patch"]);
+      const task = state.tasks.get(id);
+      const ended2 = ENDED[string2(patch["status"])];
+      if (patch["is_backgrounded"] === true) state.backgrounded.add(id);
+      if (task !== void 0) {
+        const end = typeof patch["end_time"] === "number" ? patch["end_time"] : Date.now();
+        keepTask(state, out, ended2 === void 0 ? task : { ...task, status: ended2, ended: task.ended ?? end });
+      }
+    } else if (subtype === "task_progress") {
+      const task = state.tasks.get(string2(message["task_id"]));
+      const usage = object(message["usage"]);
+      const count = (key) => typeof usage[key] === "number" ? usage[key] : 0;
+      if (task !== void 0) {
+        const progress = { doing: string2(message["description"]), tools: count("tool_uses"), tokens: count("total_tokens") };
+        keepTask(state, out, { ...task, progress });
+      }
+    } else if (subtype === "task_notification") {
+      const id = string2(message["task_id"]);
+      const task = state.tasks.get(id);
+      const summary = string2(message["summary"]);
+      if (state.backgrounded.has(id)) {
+        const note = taskNote(id, string2(message["status"]), summary);
+        if (note !== void 0) out.items.push(note);
+      }
+      if (!state.backgrounded.has(id)) state.tasks.delete(id);
+      else if (task !== void 0) {
+        const output = string2(message["output_file"]);
+        const exit = /\(exit code (-?\d+)\)/.exec(summary)?.[1];
+        keepTask(state, out, {
+          ...task,
+          status: ENDED[string2(message["status"])] ?? task.status,
+          ended: task.ended ?? Date.now(),
+          ...output === "" ? {} : { output },
+          ...exit === void 0 ? {} : { exit: Number(exit) }
+        });
+      }
+    }
+    return out;
+  }
+  if (type === "stream_event") {
+    const event = object(message["event"]);
+    const kind = string2(event["type"]);
+    if (kind === "content_block_start" && string2(object(event["content_block"])["type"]) === "text") {
+      state.seq += 1;
+      state.open = `growing:${String(state.seq)}`;
+      state.grown = "";
+    } else if (kind === "content_block_delta" && state.open !== void 0) {
+      const delta = object(event["delta"]);
+      if (string2(delta["type"]) === "text_delta") {
+        state.grown += string2(delta["text"]);
+        if (state.grown.trim() !== "") out.items.push({ kind: "theirs", id: state.open, text: state.grown });
+      }
+    }
+    return out;
+  }
+  if (type === "assistant") {
+    assistantBlocks(state, message, out);
+    const used = string2(object(message["message"])["model"]) === "<synthetic>" ? void 0 : contextOf(message);
+    if (used !== void 0) out.signals.push({ kind: "spend", used });
+    return out;
+  }
+  if (type === "user") {
+    if (toolResults(state, message, out)) return out;
+    const content2 = object(message["message"])["content"];
+    const said = typeof content2 === "string" ? content2 : resultText(content2);
+    const blocked = hookBlock(said);
+    if (blocked !== void 0) {
+      state.hookBlocked = blocked;
+      return out;
+    }
+    if (state.summarised !== void 0 && (message["isCompactSummary"] === true || message["isSynthetic"] === true)) {
+      out.items.push({ kind: "note", id: state.summarised, note: "summarised", text: SUMMARISED, detail: said.replace(SUMMARY_HEAD, "").trim() });
+      state.summarised = void 0;
+      return out;
+    }
+    if (INTERRUPTED.test(said)) state.interrupted = true;
+    const held = HELD.exec(said);
+    if (held !== null) out.signals.push({ kind: "held", hook: held[1] ?? "", reason: (held[2] ?? "").trim() });
+    return out;
+  }
+  if (type === "rate_limit_event") {
+    const info = object(message["rate_limit_info"]);
+    const windows = object(info["unifiedWindows"]);
+    const said = plan(planWindow(windows["five_hour"]), planWindow(windows["seven_day"]));
+    if (said !== void 0) out.signals.push({ kind: "plan", plan: said });
+    if (string2(info["status"]) === "rejected") {
+      const at2 = typeof info["resetsAt"] === "number" ? info["resetsAt"] * 1e3 : void 0;
+      state.limit = at2 === void 0 ? {} : { resetsAt: at2 };
+    }
+    return out;
+  }
+  if (type === "control_request") {
+    const request = object(message["request"]);
+    if (string2(request["subtype"]) !== "can_use_tool") return out;
+    const tool = string2(request["tool_name"]);
+    const input = object(request["input"]);
+    out.signals.push({
+      kind: "asks",
+      request: {
+        request: string2(message["request_id"]),
+        tool,
+        toolUse: string2(request["tool_use_id"]),
+        input,
+        suggestions: list(request["permission_suggestions"]).map(object),
+        wanted: wantedFromClaude(tool, input)
+      }
+    });
+    return out;
+  }
+  if (type === "result") {
+    const cost = message["total_cost_usd"];
+    if (typeof cost === "number") out.signals.push({ kind: "spend", cost });
+    for (const doing of state.tools.values()) {
+      if (doing.item.what === "") continue;
+      const { live: _live, ...rest } = doing.item;
+      out.items.push(rest);
+    }
+    state.tools.clear();
+    if (state.open !== void 0) {
+      out.gone.push(state.open);
+      state.open = void 0;
+    }
+    const failed = message["is_error"] === true;
+    const said = state.synthetic ?? (string2(message["result"]) || list(message["errors"]).map(string2).filter(Boolean).join("\n"));
+    const blocked = state.hookBlocked ?? hookBlock(said);
+    const stopped = state.interrupted;
+    const limit = state.limit;
+    state.interrupted = false;
+    state.synthetic = void 0;
+    state.hookBlocked = void 0;
+    state.limit = void 0;
+    if (stopped) {
+      flush(state, out);
+      out.signals.push({ kind: "ended", how: "stopped" });
+    } else if (blocked !== void 0) {
+      flush(state, out);
+      out.signals.push({ kind: "ended", how: "blocked", text: blocked });
+    } else if (!failed && string2(message["subtype"]) === "success") {
+      flush(state, out);
+      out.signals.push({ kind: "ended", how: "done" });
+    } else if (limit !== void 0 || LIMIT.test(said)) {
+      flush(state, out);
+      out.signals.push({
+        kind: "ended",
+        how: "limit",
+        ...limit?.resetsAt === void 0 ? {} : { resetsAt: limit.resetsAt }
+      });
+    } else if (SIGNED_OUT.test(said)) {
+      out.signals.push({ kind: "ended", how: "signedOut", text: said });
+    } else {
+      flush(state, out);
+      out.signals.push({ kind: "ended", how: "failed", text: said });
+    }
+    return out;
+  }
+  return out;
+}
+var STILL_GOING = 6e4;
+var goalStatus = (entry) => {
+  const said = object(entry["attachment"]);
+  return string2(entry["type"]) === "attachment" && string2(said["type"]) === "goal_status" ? said : void 0;
+};
+function goalNote(entry) {
+  const said = goalStatus(entry);
+  if (said === void 0 || said["sentinel"] === true || said["met"] !== true && said["failed"] !== true) return void 0;
+  const reason = string2(said["reason"]);
+  return {
+    kind: "note",
+    id: "",
+    note: "goal",
+    text: goalEnded(string2(said["condition"]), said["met"] === true),
+    ...reason === "" ? {} : { detail: reason }
+  };
+}
+function goalOf(entries) {
+  let goal;
+  let ended2;
+  let met = false;
+  for (const entry of entries) {
+    const said = goalStatus(entry);
+    if (said === void 0) continue;
+    const reason = string2(said["reason"]);
+    if (said["met"] === true || said["failed"] === true) {
+      goal = void 0;
+      ended2 = goalNote(entry);
+      met = said["met"] === true;
+    } else if (said["sentinel"] === true) {
+      goal = { condition: string2(said["condition"]), checks: 0 };
+      ended2 = void 0;
+    } else if (goal !== void 0) {
+      goal = { condition: goal.condition, checks: goal.checks + 1, ...reason === "" ? {} : { reason } };
+    }
+  }
+  return { ...goal === void 0 ? {} : { goal }, ...ended2 === void 0 ? {} : { ended: ended2, met } };
+}
+function tasksOf(entries) {
+  const tools = /* @__PURE__ */ new Map();
+  const tasks = /* @__PURE__ */ new Map();
+  for (const entry of entries) {
+    if (entry["isSidechain"] === true) continue;
+    const at2 = Date.parse(string2(entry["timestamp"]));
+    const type = string2(entry["type"]);
+    const content2 = object(entry["message"])["content"];
+    if (type === "assistant") {
+      for (const block of list(content2)) {
+        const use = object(block);
+        if (string2(use["type"]) === "tool_use") {
+          tools.set(string2(use["id"]), { tool: string2(use["name"]), input: object(use["input"]), at: at2 });
+        }
+      }
+      continue;
+    }
+    if (type !== "user") continue;
+    const id = string2(object(entry["toolUseResult"])["backgroundTaskId"]);
+    if (id !== "") {
+      const result = list(content2).map(object).find((block) => string2(block["type"]) === "tool_result");
+      const use = string2(result?.["tool_use_id"]);
+      const started = tools.get(use);
+      const command = string2(started?.input["command"]);
+      const began = started?.at ?? at2;
+      tasks.set(id, {
+        id,
+        kind: started?.tool === "Monitor" ? "monitor" : started?.tool === "Agent" ? "local_agent" : "local_bash",
+        what: string2(started?.input["description"]),
+        ...command === "" ? {} : { command },
+        ...use === "" ? {} : { use },
+        status: "running",
+        started: Number.isNaN(began) ? 0 : began
+      });
+      continue;
+    }
+    for (const text2 of textsOf(content2)) {
+      const told = TASK_NOTIFICATION.exec(text2);
+      if (told === null) continue;
+      const body = told[1] ?? "";
+      const task = tasks.get(tagged(body, "task-id"));
+      if (task === void 0) continue;
+      const output = tagged(body, "output-file");
+      const exit = /exit code (-?\d+)/.exec(tagged(body, "summary"))?.[1];
+      tasks.set(task.id, {
+        ...task,
+        status: ENDED[tagged(body, "status")] ?? "completed",
+        ended: Number.isNaN(at2) ? task.started : at2,
+        ...output === "" ? {} : { output },
+        ...exit === void 0 ? {} : { exit: Number(exit) }
+      });
+    }
+  }
+  return [...tasks.values()].map(
+    (task) => task.status === "running" ? { ...task, status: "stopped", ended: task.started } : task
+  );
+}
+function replayClaude(root, entries, quietFor) {
+  const state = claudeState(root);
+  const budget = state.budget;
+  const items = /* @__PURE__ */ new Map();
+  const take = (read2) => {
+    for (const id of read2.gone) items.delete(id);
+    for (const item of read2.items) items.set(item.id, item);
+  };
+  let open32 = false;
+  let shell;
+  for (const entry of entries) {
+    const type = string2(entry["type"]);
+    if (entry["isSidechain"] === true || entry["isMeta"] === true) continue;
+    const content2 = type === "system" ? string2(entry["content"]) : type === "user" ? resultText(object(entry["message"])["content"]) : "";
+    const blocked = hookBlock(content2);
+    if (blocked !== void 0) {
+      const id = string2(entry["uuid"]);
+      const marker = "\n\nOriginal prompt: ";
+      const at2 = content2.indexOf(marker);
+      if (at2 !== -1) items.set(`${id}:prompt`, { kind: "mine", id: `${id}:prompt`, text: content2.slice(at2 + marker.length), unsent: true, ...stamped(entry) });
+      else {
+        const mine = [...items.values()].findLast((item) => item.kind === "mine");
+        if (mine?.kind === "mine") items.set(mine.id, { ...mine, unsent: true });
+      }
+      items.set(`hook:${id}`, { kind: "note", id: `hook:${id}`, note: "failed", text: HOOK_BLOCKED, detail: blocked });
+      open32 = false;
+      continue;
+    }
+    if (type === "user") {
+      const content22 = object(entry["message"])["content"];
+      const typed2 = typeof content22 === "string" || !list(content22).some((block) => string2(object(block)["type"]) === "tool_result");
+      if (!typed2) {
+        take(readClaude(state, { ...entry, tool_use_result: entry["toolUseResult"] }));
+        continue;
+      }
+      if (entry["isCompactSummary"] === true) {
+        take(readClaude(state, entry));
+        continue;
+      }
+      const words = [];
+      for (const [index, text2] of textsOf(content22).entries()) {
+        const told = TASK_NOTIFICATION.exec(text2);
+        if (told !== null) {
+          const body = told[1] ?? "";
+          const note = taskNote(tagged(body, "task-id"), tagged(body, "status"), tagged(body, "summary"));
+          if (note !== void 0) items.set(note.id, note);
+          continue;
+        }
+        const input = BASH_INPUT.exec(text2);
+        const output = BASH_OUTPUT.exec(text2);
+        if (input === null && output === null) {
+          words.push(text2);
+          continue;
+        }
+        const out3 = empty();
+        flush(state, out3);
+        take(out3);
+        const was = shell === void 0 ? void 0 : items.get(shell);
+        if (output !== null && was?.kind === "shell") {
+          const printed2 = [output[1] ?? "", output[2] ?? ""].filter((one) => one.trim() !== "").map((one) => one.replace(/\n+$/, "")).join("\n");
+          items.set(was.id, { ...was, output: printed2.trim() === "(Bash completed with no output)" ? "" : printed2 });
+          shell = void 0;
+        } else if (input !== null) {
+          shell = `${string2(entry["uuid"])}:shell:${String(index)}`;
+          items.set(shell, { kind: "shell", id: shell, command: (input[1] ?? "").trim(), output: "", ...stamped(entry) });
+        }
+      }
+      const written = words.join("\n");
+      const command = tagged(written, "command-name");
+      const said = command.startsWith("/") ? `${command} ${tagged(written, "command-args")}`.trim() : written;
+      const pictures = picturesIn(content22, budget);
+      if (NOT_SAID.test(said)) continue;
+      if (said.trim() === "" && pictures.length === 0) continue;
+      const out2 = empty();
+      flush(state, out2);
+      take(out2);
+      if (INTERRUPTED.test(said)) {
+        items.set(`stopped:${string2(entry["uuid"])}`, {
+          kind: "note",
+          id: `stopped:${string2(entry["uuid"])}`,
+          note: "stopped",
+          text: STOPPED
+        });
+        open32 = false;
+        continue;
+      }
+      items.set(string2(entry["uuid"]), {
+        kind: "mine",
+        id: string2(entry["uuid"]),
+        text: said,
+        ...pictures.length === 0 ? {} : { images: pictures },
+        ...stamped(entry)
+      });
+      open32 = true;
+      continue;
+    }
+    if (type === "assistant") {
+      const inner = object(entry["message"]);
+      const blocks2 = list(inner["content"]).map(object);
+      open32 = !(string2(inner["stop_reason"]) === "end_turn" || blocks2.every((block) => string2(block["type"]) === "text"));
+      take(readClaude(state, entry));
+      continue;
+    }
+    if (type === "system" && string2(entry["subtype"]) === "compact_boundary") take(readClaude(state, entry));
+    const ended2 = goalNote(entry);
+    if (ended2 !== void 0) {
+      state.seq += 1;
+      items.set(`goal:${String(state.seq)}`, { ...ended2, id: `goal:${String(state.seq)}` });
+    }
+  }
+  const out = empty();
+  for (const doing of state.tools.values()) {
+    if (doing.item.what === "") continue;
+    const { live: _live, ...rest } = doing.item;
+    out.items.push(rest);
+  }
+  flush(state, out);
+  take(out);
+  if (open32 && quietFor > STILL_GOING) {
+    items.set("stopped:end", { kind: "note", id: "stopped:end", note: "stopped", text: STOPPED });
+  }
+  return [...items.values()];
+}
+function lastSaid(entries) {
+  for (const entry of [...entries].reverse()) {
+    if (string2(entry["type"]) !== "assistant" || entry["isSidechain"] === true) continue;
+    const content2 = object(entry["message"])["content"];
+    if (!Array.isArray(content2)) continue;
+    const text2 = content2.map((block) => string2(object(block)["type"]) === "text" ? string2(object(block)["text"]) : "").join("\n");
+    if (text2.trim() !== "") return saidLine(text2);
+  }
+  return "";
+}
+function saidIn(entry) {
+  if (string2(entry["type"]) === "assistant" && entry["isSidechain"] !== true) {
+    return textsOf(object(entry["message"])["content"]).join("\n");
+  }
+  return typed(entry);
+}
+function typed(entry) {
+  if (string2(entry["type"]) !== "user" || entry["isSidechain"] === true || entry["isMeta"] === true) return "";
+  if (entry["isCompactSummary"] === true) return "";
+  const content2 = object(entry["message"])["content"];
+  if (list(content2).some((block) => string2(object(block)["type"]) === "tool_result")) return "";
+  return textsOf(content2).filter((text2) => !/^\s*(<|\[Request interrupted|Caveat:)/.test(text2)).join("\n");
+}
+var PATIENCE = 2e4;
+var string3 = (value) => typeof value === "string" ? value : void 0;
+var browsersOf = (answer) => (Array.isArray(answer["browsers"]) ? answer["browsers"] : []).flatMap((one) => {
+  const browser = one ?? {};
+  const id = string3(browser["device_id"]);
+  return id === void 0 ? [] : [{ id, name: string3(browser["name"]) ?? id, current: browser["current"] === true }];
+});
+function readBrowsers(root, pick) {
+  return new Promise((done) => {
+    const child = spawn(
+      claudeCommand(),
+      [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--chrome",
+        "--no-session-persistence",
+        "--settings",
+        JSON.stringify({ disableAllHooks: true })
+      ],
+      { cwd: root, stdio: ["pipe", "pipe", "ignore"], env: planOnly(), windowsHide: true }
+    );
+    let browsers;
+    let over = false;
+    const finish = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(patience);
+      child.stdin.end();
+      child.kill();
+      done(browsers);
+    };
+    const patience = setTimeout(finish, PATIENCE);
+    const ask = (id, request) => {
+      child.stdin.write(`${JSON.stringify({ type: "control_request", request_id: id, request })}
+`);
+    };
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (message["type"] !== "control_response") return;
+      const response = message["response"] ?? {};
+      if (response["request_id"] === "pick") return ask("list", { subtype: "get_chrome_browsers" });
+      if (response["request_id"] !== "list" || response["subtype"] !== "success") return finish();
+      browsers = browsersOf(response["response"] ?? {});
+      finish();
+    });
+    child.on("error", finish);
+    child.on("close", finish);
+    child.stdin.on("error", () => void 0);
+    if (pick === void 0) ask("list", { subtype: "get_chrome_browsers" });
+    else ask("pick", { subtype: "select_chrome_browser", device_id: pick });
+  });
+}
+var NAMED = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+var BARE = /https?:\/\/[^\s<>"'`)\]]+/g;
+var TRAILING = /[.,;:!?]+$/;
+function linksInText(texts2) {
+  const found = /* @__PURE__ */ new Map();
+  for (const said of [...texts2].reverse()) {
+    for (const [, text2 = "", url = ""] of said.matchAll(NAMED)) {
+      const had = found.get(url);
+      if (had === void 0 || had.text === void 0) found.set(url, text2 === url ? { url } : { url, text: text2 });
+    }
+    for (const [bare2] of said.matchAll(BARE)) {
+      const url = bare2.replace(TRAILING, "");
+      if (!found.has(url)) found.set(url, { url });
+    }
+  }
+  return [...found.values()];
+}
+var GITHUB = /https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(issues|pull)\/(\d+)/;
+var LINEAR = /https:\/\/linear\.app\/[\w-]+\/issue\/([A-Z][A-Z0-9]*-\d+)[^\s)>\]]*/;
+var JIRA = /https:\/\/[\w-]+\.atlassian\.net\/browse\/([A-Z][A-Z0-9]*-\d+)/;
+function workItem(text2) {
+  const found = [GITHUB, LINEAR, JIRA].map((pattern) => pattern.exec(text2)).filter((match) => match !== null).sort((one, other) => one.index - other.index)[0];
+  if (found === void 0) return void 0;
+  const [url, first = "", repo, kind, number] = found;
+  if (number !== void 0) {
+    return { label: `#${number}`, url, says: `${first}/${repo ?? ""} ${kind === "pull" ? "pull request" : "issue"} ${number}` };
+  }
+  return { label: first, url, says: first };
+}
+var string4 = (value) => typeof value === "string" ? value : "";
+var slug = (root) => root.replace(/[^A-Za-z0-9]/g, "-");
+var base = () => join2(process.env["CLAUDE_CONFIG_DIR"] ?? join2(homedir3(), ".claude"), "projects");
+async function names(root) {
+  const real = await realpath(root).catch(() => root);
+  return [.../* @__PURE__ */ new Set([root, real])];
+}
+async function folders(root) {
+  return (await names(root)).map((path) => join2(base(), slug(path)));
+}
+async function claudeFile(root, id) {
+  if (!/^[A-Za-z0-9-]+$/.test(id)) return void 0;
+  for (const folder of await folders(root)) {
+    const path = join2(folder, `${id}.jsonl`);
+    const there = await stat(path).then(
+      (found) => found.isFile(),
+      () => false
+    );
+    if (there) return path;
+  }
+  return void 0;
+}
+var EDGE = 64 * 1024;
+var MOST2 = 200;
+function linesIn(bytes, from, size, keepCut) {
+  const whole = bytes.toString("utf8").split("\n");
+  if (from > 0) whole.shift();
+  if (from + bytes.length < size && from === 0) keepCut(whole.pop() ?? "");
+  else if (from + bytes.length < size) whole.pop();
+  return whole.flatMap((line) => {
+    try {
+      return line.trim() === "" ? [] : [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+}
+function edgesOf(head, tail, size) {
+  let cut = "";
+  const keep = (line) => {
+    cut = line;
+  };
+  if (tail === void 0 || size <= EDGE * 2) return { head: linesIn(head, 0, size, keep), tail: [], cut };
+  const first = linesIn(head, 0, size, keep);
+  return { head: first, tail: linesIn(tail, size - tail.length, size, keep), cut };
+}
+async function edges(path, size) {
+  const file = await open(path, "r");
+  try {
+    const part = async (from, length) => {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, from);
+      return buffer.subarray(0, bytesRead);
+    };
+    if (size <= EDGE * 2) return edgesOf(await part(0, size), void 0, size);
+    return edgesOf(await part(0, EDGE), await part(size - EDGE, EDGE), size);
+  } finally {
+    await file.close();
+  }
+}
+function cutWords(line) {
+  if (!line.includes('"type":"user"') || line.includes('"isSidechain":true') || line.includes('"isMeta":true')) return "";
+  const found = /"content":\[\{"type":"text","text":("(?:[^"\\]|\\.)*")/.exec(line)?.[1];
+  if (found === void 0) return "";
+  const words = string4(JSON.parse(found));
+  return /^\s*(<|\[Request interrupted|Caveat:)/.test(words) ? "" : words;
+}
+async function deleteClaude(root, id) {
+  const path = await claudeFile(root, id);
+  if (path === void 0) return false;
+  await rm(path, { force: true });
+  await rm(path.slice(0, -".jsonl".length), { recursive: true, force: true });
+  return true;
+}
+async function filesIn(folder) {
+  const files = [];
+  for (const name of await readdir(folder).catch(() => [])) {
+    if (!name.endsWith(".jsonl")) continue;
+    const path = join2(folder, name);
+    const found = await stat(path).catch(() => void 0);
+    if (found?.isFile() !== true || found.size === 0) continue;
+    files.push({ id: name.slice(0, -".jsonl".length), path, at: found.mtimeMs, size: found.size });
+  }
+  return files;
+}
+var within2 = (path, folder) => path === folder || path.startsWith(`${folder}/`);
+async function listClaude(root, include) {
+  const heads = await names(root);
+  const own = heads.map(slug);
+  const near = (await readdir(base()).catch(() => [])).filter((name) => own.some((one) => name.startsWith(`${one}-`)));
+  const files = [
+    ...(await Promise.all(own.map((name) => filesIn(join2(base(), name))))).flat(),
+    ...(await Promise.all(near.map(async (name) => (await filesIn(join2(base(), name))).map((file) => ({ ...file, near: true }))))).flat()
+  ];
+  const below = (cwd) => cwd !== void 0 && !heads.includes(cwd) && heads.some((head) => within2(cwd, head)) ? cwd : void 0;
+  const found = await rowsOf(include === void 0 ? files : files.filter((file) => include(file.id)), (row, file) => !("near" in file) || below(row.cwd) !== void 0, MOST2);
+  return found.map((row) => {
+    const at2 = below(row.cwd);
+    return at2 === void 0 ? row : { ...row, below: at2 };
+  });
+}
+var TEMPORARY = ["/private/tmp/", "/private/var/folders/", "/tmp/", "/var/folders/"];
+async function everyClaude(from, to, wanted) {
+  const temporary = TEMPORARY.map((path) => slug(path));
+  const kept2 = (await readdir(base()).catch(() => [])).filter((name) => !temporary.some((one) => name.startsWith(one)));
+  const files = (await Promise.all(kept2.map((name) => filesIn(join2(base(), name))))).flat().filter((file) => file.at >= from && file.at < to && wanted(file.id));
+  return rowsOf(files, (row) => row.cwd !== void 0 && !TEMPORARY.some((path) => `${row.cwd ?? ""}/`.startsWith(path)), Infinity);
+}
+async function rowsOf(files, kept2, most) {
+  files.sort((one, other) => other.at - one.at);
+  const found = [];
+  for (const file of files) {
+    if (found.length >= most) break;
+    const row = rowFrom(file, await edges(file.path, file.size).catch(() => ({ head: [], tail: [], cut: "" })));
+    if (row !== void 0 && kept2(row, file)) found.push(row);
+  }
+  return found;
+}
+function rowFrom(file, { head, tail, cut }) {
+  const all = [...head, ...tail];
+  const named = (type, key) => string4([...all].reverse().find((entry) => string4(entry["type"]) === type)?.[key]);
+  const asked = head.map(typed).find((words) => words.trim() !== "") || cutWords(cut);
+  const said = asked || (tail.map(typed).find((words) => words.trim() !== "") ?? "");
+  const title = named("custom-title", "customTitle") || named("ai-title", "aiTitle") || firstLine(said, 80);
+  if (title === "") return void 0;
+  const entrypoint = string4(all.find((entry) => string4(entry["entrypoint"]) !== "")?.["entrypoint"]);
+  const model = [...all].reverse().map(
+    (entry) => string4(entry["type"]) === "assistant" ? string4((entry["message"] ?? {})["model"]) : ""
+  ).find((name) => name !== "" && name !== "<synthetic>");
+  const used = lastContext(tail.length > 0 ? tail : head);
+  const work = workItem(asked);
+  const cwd = string4(all.find((entry) => string4(entry["cwd"]) !== "")?.["cwd"]);
+  return {
+    id: file.id,
+    title,
+    stands: lastSaid(tail.length > 0 ? tail : head) || firstLine(named("last-prompt", "lastPrompt")),
+    at: file.at,
+    driven: entrypoint.startsWith("sdk"),
+    ...model === void 0 ? {} : { model },
+    ...used === void 0 ? {} : { used },
+    ...work === void 0 ? {} : { work },
+    ...cwd === "" ? {} : { cwd }
+  };
+}
+var CHUNK = 2 * 1024 * 1024;
+async function entriesOf(path, wanted = () => true) {
+  const entries = [];
+  const take = (line) => {
+    if (line.trim() === "" || !wanted(line)) return;
+    try {
+      entries.push(JSON.parse(line));
+    } catch {
+    }
+  };
+  const file = await open(path, "r");
+  try {
+    let carry = Buffer.alloc(0);
+    for (; ; ) {
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(CHUNK), 0, CHUNK, null);
+      if (bytesRead === 0) break;
+      const joined = Buffer.concat([carry, buffer.subarray(0, bytesRead)]);
+      const end = joined.lastIndexOf(10);
+      if (end < 0) {
+        carry = joined;
+        continue;
+      }
+      for (const line of joined.subarray(0, end).toString("utf8").split("\n")) take(line);
+      carry = joined.subarray(end + 1);
+    }
+    take(carry.toString("utf8"));
+  } finally {
+    await file.close();
+  }
+  return entries;
+}
+var kept = /* @__PURE__ */ new Map();
+var KEEP = 8;
+var isStep = (item) => item.kind === "did" || item.kind === "thought" || item.kind === "wrote" || item.kind === "card" && item.card.answered !== void 0;
+var runKey = (first) => `steps:${first}`;
+function collapse(items) {
+  const out = [];
+  let ids = [];
+  let latest;
+  let images = [];
+  const close = () => {
+    const first = ids[0];
+    if (first !== void 0)
+      out.push({ kind: "steps", id: runKey(first), ids, ...latest === void 0 ? {} : { latest }, ...images.length === 0 ? {} : { images } });
+    ids = [];
+    latest = void 0;
+    images = [];
+  };
+  for (const item of items) {
+    if (!isStep(item)) {
+      close();
+      out.push(item);
+      continue;
+    }
+    ids.push(item.id);
+    if (item.kind === "did") {
+      latest = item.what;
+      images.push(...item.images ?? []);
+    }
+  }
+  close();
+  return out;
+}
+var RECENT_SCAN_LIMIT = 4 * 1024 * 1024;
+async function readRecentClaudeSession(root, id, count) {
+  const path = await claudeFile(root, id);
+  if (path === void 0) return void 0;
+  const file = await open(path, "r");
+  try {
+    const { size, mtimeMs } = await file.stat();
+    const was = kept.get(path);
+    if (size <= EDGE || was?.size === size && was.written === mtimeMs) return void 0;
+    const quietFor = Date.now() - mtimeMs;
+    const limit = Math.min(size, RECENT_SCAN_LIMIT);
+    for (let length = EDGE; length < size; length = Math.min(length * 2, limit)) {
+      const from = size - length;
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, from);
+      if (bytesRead !== length) return void 0;
+      const entries = linesIn(buffer, from, size, () => void 0);
+      const start = entries.findIndex((entry) => typed(entry) !== "");
+      const items = start === -1 ? [] : replayClaude(root, entries.slice(start), quietFor);
+      if (collapse(items).length > count) return items;
+      if (length === limit) break;
+    }
+    return void 0;
+  } finally {
+    await file.close();
+  }
+}
+async function readClaudeSession(root, id) {
+  const path = await claudeFile(root, id);
+  return path === void 0 ? void 0 : readSessionAt(path, root);
+}
+async function readSessionAt(path, root) {
+  const found = await stat(path);
+  const was = kept.get(path);
+  if (was !== void 0 && was.size === found.size && was.written === found.mtimeMs) return was.conversation;
+  const entries = await entriesOf(path);
+  const cost = costOf(entries);
+  const { goal } = goalOf(entries);
+  const quietFor = Date.now() - found.mtimeMs;
+  const conversation = {
+    items: replayClaude(root, entries, quietFor),
+    tasks: tasksOf(entries),
+    ...cost === void 0 ? {} : { cost },
+    ...goal === void 0 ? {} : { goal }
+  };
+  kept.delete(path);
+  if (quietFor > STILL_GOING) kept.set(path, { size: found.size, written: found.mtimeMs, conversation });
+  if (kept.size > KEEP) kept.delete(kept.keys().next().value ?? "");
+  return conversation;
+}
+var linked = /* @__PURE__ */ new Map();
+async function readLinks(root, id) {
+  const path = await claudeFile(root, id);
+  return path === void 0 ? [] : linksAt(path);
+}
+async function linksAt(path) {
+  const found = await stat(path);
+  const was = linked.get(path);
+  if (was !== void 0 && was.size === found.size && was.written === found.mtimeMs) return was.links;
+  const entries = await entriesOf(path, (line) => line.includes("http"));
+  const links = linksInText(entries.map(saidIn));
+  linked.delete(path);
+  linked.set(path, { size: found.size, written: found.mtimeMs, links });
+  if (linked.size > LINKED) linked.delete(linked.keys().next().value ?? "");
+  return links;
+}
+var LINKED = 2e3;
+async function readGoal(root, id) {
+  const path = await claudeFile(root, id);
+  return path === void 0 ? {} : goalAt(path);
+}
+async function goalAt(path) {
+  return goalOf(await entriesOf(path, (line) => line.includes('"goal_status"')));
+}
+async function forkPoint(root, id, at2) {
+  const path = await claudeFile(root, id);
+  return path === void 0 ? void 0 : forkPointAt(path, at2);
+}
+async function forkPointAt(path, at2) {
+  const said = (await entriesOf(path, (line) => line.includes('"uuid"'))).filter(
+    (entry) => (entry["type"] === "user" || entry["type"] === "assistant") && entry["isSidechain"] !== true && typeof entry["uuid"] === "string" && Date.parse(String(entry["timestamp"])) <= at2
+  );
+  const messageOf = (entry) => entry["message"]?.["id"];
+  const calls = (entry) => {
+    const content2 = entry["message"]?.["content"];
+    return Array.isArray(content2) && content2.some((block) => block?.["type"] === "tool_use");
+  };
+  let end = said.length - 1;
+  const last = said[end];
+  if (last?.["type"] === "assistant" && said.some((entry) => entry["type"] === "assistant" && messageOf(entry) === messageOf(last) && calls(entry))) {
+    while (end >= 0 && said[end]?.["type"] === "assistant" && messageOf(said[end]) === messageOf(last)) end -= 1;
+  }
+  const point = said[end]?.["uuid"];
+  return typeof point === "string" ? point : void 0;
+}
+var PATIENCE2 = 2e4;
+var AGAIN2 = 500;
+var serversOf = (answer) => (Array.isArray(answer["mcpServers"]) ? answer["mcpServers"] : []).flatMap((one) => {
+  const server = one ?? {};
+  return typeof server["name"] === "string" ? [{ name: server["name"], status: typeof server["status"] === "string" ? server["status"] : "" }] : [];
+});
+var MCP_ARGS = [
+  "-p",
+  "--input-format",
+  "stream-json",
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--no-session-persistence",
+  "--settings",
+  JSON.stringify({ disableAllHooks: true })
+];
+function readMcp(root, change, launch) {
+  return new Promise((done) => {
+    const child = launch?.() ?? spawn2(claudeCommand(), MCP_ARGS, { cwd: root, stdio: ["pipe", "pipe", "ignore"], env: planOnly(), windowsHide: true });
+    let servers;
+    let over = false;
+    let soon;
+    const finish = () => {
+      if (over) return;
+      over = true;
+      clearTimeout(patience);
+      clearTimeout(soon);
+      child.stdin.end();
+      child.kill();
+      done(servers);
+    };
+    const patience = setTimeout(finish, PATIENCE2);
+    const ask = (id, request) => {
+      child.stdin.write(`${JSON.stringify({ type: "control_request", request_id: id, request })}
+`);
+    };
+    createInterface2({ input: child.stdout }).on("line", (line) => {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (message["type"] !== "control_response") return;
+      const response = message["response"] ?? {};
+      if (response["request_id"] === "change") return ask("status", { subtype: "mcp_status" });
+      if (response["request_id"] !== "status" || response["subtype"] !== "success") return finish();
+      servers = serversOf(response["response"] ?? {});
+      if (servers.some((one) => one.status === "pending")) {
+        soon = setTimeout(() => ask("status", { subtype: "mcp_status" }), AGAIN2);
+      } else finish();
+    });
+    child.on("error", finish);
+    child.on("close", finish);
+    child.stdin.on("error", () => void 0);
+    if (change === void 0) ask("status", { subtype: "mcp_status" });
+    else ask("change", { subtype: "mcp_toggle", serverName: change.name, enabled: change.enabled });
+  });
+}
+var string5 = (value) => typeof value === "string" ? value : "";
+var PATIENCE3 = 15e3;
+function claudeModelsFrom(answer) {
+  const listed = answer["models"];
+  if (!Array.isArray(listed)) return void 0;
+  const unusable = answer["unavailable_models"];
+  const models = [];
+  for (const [raw, off] of [
+    ...listed.map((one) => [one, false]),
+    ...Array.isArray(unusable) ? unusable.map((one) => [one, true]) : []
+  ]) {
+    const one = raw ?? {};
+    const value = string5(one["value"]);
+    if (value === "" || value === "default") continue;
+    const says = string5(one["description"]);
+    const disabled = off || one["disabled"] === true;
+    const id = disabled ? "" : string5(one["resolvedModel"]);
+    const version = modelVersion(id);
+    const contextWindow = one["contextWindow"];
+    const maxOutputTokens = one["maxOutputTokens"];
+    models.push({
+      value,
+      name: string5(one["displayName"]) || value,
+      ...says === "" ? {} : { says },
+      ...id === "" ? {} : { id },
+      ...version === void 0 ? {} : { version },
+      ...typeof contextWindow === "number" && contextWindow > 0 ? { contextWindow } : {},
+      ...typeof maxOutputTokens === "number" && maxOutputTokens > 0 ? { maxOutputTokens } : {},
+      ...!disabled && typeof one["supportsAdaptiveThinking"] === "boolean" ? { supportsAdaptiveThinking: one["supportsAdaptiveThinking"] } : {},
+      ...!disabled && typeof one["supportsFastMode"] === "boolean" ? { supportsFastMode: one["supportsFastMode"] } : {},
+      ...!disabled && typeof one["supportsAutoMode"] === "boolean" ? { supportsAutoMode: one["supportsAutoMode"] } : {},
+      ...disabled ? { disabled: true } : {}
+    });
+  }
+  return models;
+}
+function claudeModels() {
+  return new Promise((done) => {
+    const child = spawn3(
+      claudeCommand(),
+      ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
+      { cwd: homedir4(), stdio: ["pipe", "pipe", "ignore"], env: planOnly(), windowsHide: true }
+    );
+    let over = false;
+    const finish = (models) => {
+      if (over) return;
+      over = true;
+      clearTimeout(patience);
+      child.stdin.end();
+      child.kill();
+      done(models);
+    };
+    const patience = setTimeout(() => finish(void 0), PATIENCE3);
+    createInterface3({ input: child.stdout }).on("line", (line) => {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (message["type"] !== "control_response") return;
+      const response = message["response"] ?? {};
+      finish(response["subtype"] === "success" ? claudeModelsFrom(response["response"] ?? {}) : void 0);
+    });
+    child.on("error", () => finish(void 0));
+    child.on("close", () => finish(void 0));
+    child.stdin.on("error", () => void 0);
+    child.stdin.write(
+      `${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}
+`
+    );
+  });
+}
+var CHUNK2 = 4 * 1024 * 1024;
+var MOST3 = 50;
+var AROUND = 60;
+var SNIPPET = 160;
+var read = /* @__PURE__ */ new Map();
+var object2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var string6 = (value) => typeof value === "string" ? value : "";
+function saidIn2(entry) {
+  if (entry["isSidechain"] === true) return "";
+  const type = string6(entry["type"]);
+  if (type === "user") {
+    const words = typed(entry);
+    if (words !== "") return words;
+    const content22 = object2(entry["message"])["content"];
+    if (!Array.isArray(content22) || content22.some((block) => string6(object2(block)["type"]) === "tool_result")) return "";
+    return content22.map((block) => string6(object2(block)["type"]) === "text" ? string6(object2(block)["text"]) : "").join("\n");
+  }
+  if (type !== "assistant") return "";
+  const content2 = object2(entry["message"])["content"];
+  if (!Array.isArray(content2)) return "";
+  return content2.map((block) => string6(object2(block)["type"]) === "text" ? string6(object2(block)["text"]) : "").join("\n");
+}
+async function readOn(path, from, to, said, codex) {
+  const file = await open2(path, "r");
+  try {
+    let at2 = from;
+    let carry = Buffer.alloc(0);
+    while (at2 < to) {
+      const length = Math.min(CHUNK2, to - at2);
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at2);
+      if (bytesRead === 0) break;
+      at2 += bytesRead;
+      const joined = Buffer.concat([carry, buffer.subarray(0, bytesRead)]);
+      const end = joined.lastIndexOf(10);
+      if (end < 0) {
+        carry = joined;
+        continue;
+      }
+      for (const line of joined.subarray(0, end).toString("utf8").split("\n")) {
+        if (codex ? !line.includes('"response_item"') : line.includes('"tool_use_id"') || !(line.includes('"type":"user"') || line.includes('"type":"assistant"'))) continue;
+        let entry;
+        try {
+          entry = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const text2 = (codex ? codexSaidIn(line) : saidIn2(entry)).trim();
+        if (text2 !== "") said.push({ text: text2, lower: text2.toLowerCase() });
+      }
+      carry = joined.subarray(end + 1);
+    }
+    return at2 - carry.length;
+  } finally {
+    await file.close();
+  }
+}
+function codexSaidIn(line) {
+  const entry = JSON.parse(line);
+  const payload = entry.payload;
+  if (entry.type !== "response_item" || payload?.type !== "message" || !["user", "assistant"].includes(payload.role)) return "";
+  return payload.content?.filter((one) => one.type === "input_text" || one.type === "output_text").map((one) => one.text ?? "").join("\n") ?? "";
+}
+async function brought(path, size, codex = false) {
+  const was = read.get(path);
+  const from = was === void 0 || size < was.size ? { size: 0, said: [] } : was;
+  if (from.size === size) return from;
+  const said = [...from.said];
+  const now = { size: await readOn(path, from.size, size, said, codex), said };
+  read.set(path, now);
+  return now;
+}
+function snippet(said, words) {
+  const text2 = plain(said.text);
+  const lower = text2.toLowerCase();
+  const first = Math.max(0, Math.min(...words.map((word) => lower.indexOf(word)).filter((at2) => at2 >= 0)));
+  const start = Math.max(0, text2.lastIndexOf(" ", Math.max(0, first - AROUND)) + 1);
+  const cut = text2.slice(start, start + SNIPPET).replace(/\s+/g, " ").trim();
+  return `${start > 0 ? "..." : ""}${cut}${start + SNIPPET < text2.length ? "..." : ""}`;
+}
+var queue = Promise.resolve();
+function searchClaude(roots, asked, foldersOf = folders) {
+  const words = asked.toLowerCase().split(/\s+/).filter((word) => word !== "");
+  const run = async () => {
+    const found = [];
+    for (const root of roots) {
+      for (const folder of await foldersOf(root)) {
+        for (const name of await readdir2(folder).catch(() => [])) {
+          if (!name.endsWith(".jsonl")) continue;
+          const path = join3(folder, name);
+          const file = await stat2(path).catch(() => void 0);
+          if (file?.isFile() !== true) continue;
+          const { said } = await brought(path, file.size).catch(() => ({ said: [] }));
+          if (words.length === 0) continue;
+          let count = 0;
+          let last;
+          for (const one of said) {
+            if (!words.every((word) => one.lower.includes(word))) continue;
+            count += 1;
+            last = one;
+          }
+          if (last === void 0) continue;
+          found.push({ id: name.slice(0, -".jsonl".length), root, count, said: snippet(last, words), at: file.mtimeMs });
+        }
+      }
+    }
+    return found.sort((one, other) => other.at - one.at).slice(0, MOST3).map(({ at: _at, ...hit }) => hit);
+  };
+  const searched = queue.then(run, run);
+  queue = searched.catch(() => void 0);
+  return searched;
+}
+
+// src/background-tasks.mjs
+import { open as open3, realpath as realpath2 } from "node:fs/promises";
+import { dirname, join as join4 } from "node:path";
+var object3 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var string7 = (value) => typeof value === "string" ? value : "";
+var content = (entry) => object3(entry.message).content;
+var blocks = (entry) => Array.isArray(content(entry)) ? content(entry) : [];
+var texts = (entry) => typeof content(entry) === "string" ? [content(entry)] : blocks(entry).filter((block) => block.type === "text").map((block) => string7(block.text));
+var ended = { completed: "completed", failed: "failed", stopped: "stopped", killed: "stopped" };
+var tag = (text2, name) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text2)?.[1]?.trim() ?? "";
+var at = (entry) => Date.parse(entry.timestamp) || 0;
+var terminal = (task) => ["completed", "failed", "stopped"].includes(task.status);
+var ACTIVITY_WINDOW = 12e4;
+var activityKind = (tool) => /^(?:mcp__claude-in-chrome__|mcp__.*browser|browser_)/i.test(tool) ? "browser" : /^(?:computer|mcp__.*computer)/i.test(tool) ? "computer" : "tool";
+async function helperActivity(path) {
+  const file = await open3(path, "r").catch(() => void 0);
+  if (file === void 0) return void 0;
+  try {
+    const { size } = await file.stat();
+    const from = Math.max(0, size - 64e3);
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(size - from), 0, size - from, from);
+    const text2 = buffer.subarray(0, bytesRead).toString("utf8");
+    const lines = (from === 0 ? text2 : text2.slice(text2.indexOf("\n") + 1)).split("\n").slice(0, -1);
+    const pending = /* @__PURE__ */ new Map();
+    let observedAt = 0, tool = "", status, endedAt;
+    for (const line of lines) {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const time = at(entry);
+      if (time === 0 || time < observedAt) continue;
+      if (!["assistant", "user", "api-request", "system", "permission_request"].includes(entry.type)) continue;
+      observedAt = time;
+      if (entry.type === "api-request") {
+        status = void 0;
+        endedAt = void 0;
+      }
+      for (const block of blocks(entry)) {
+        if (block.type === "tool_use") {
+          status = void 0;
+          endedAt = void 0;
+          pending.set(block.id, block.name);
+          tool = string7(block.name);
+        }
+        if (block.type === "tool_result") {
+          if (pending.get(block.tool_use_id) === "SubagentHandback" && block.is_error !== true) {
+            status = "completed";
+            endedAt = time;
+          }
+          pending.delete(block.tool_use_id);
+        }
+      }
+      if (entry.type === "permission_request" || entry.type === "system" && entry.subtype === "permission_request") status = "asks";
+      else if (status !== "completed") status = [...pending.values()].includes("AskUserQuestion") ? "asks" : "running";
+    }
+    return observedAt === 0 ? void 0 : { observedAt, tool, status, endedAt };
+  } finally {
+    await file.close();
+  }
+}
+function backgroundTasks(root, session, env, changed, now = Date.now) {
+  const tools = /* @__PURE__ */ new Map();
+  const tasks = /* @__PURE__ */ new Map();
+  let directory;
+  let transcript;
+  const output = async (id) => {
+    directory ??= Promise.all([
+      realpath2(env.CLAUDE_CODE_TMPDIR ?? "/tmp").catch(() => env.CLAUDE_CODE_TMPDIR ?? "/tmp"),
+      realpath2(root).catch(() => root)
+    ]).then(([temp, folder]) => join4(temp, `claude-${process.getuid()}`, folder.replace(/[^A-Za-z0-9]/g, "-"), session, "tasks"));
+    return join4(await directory, `${id}.output`);
+  };
+  const keep = (task, silent) => {
+    const previous = tasks.get(task.id);
+    if (previous !== void 0 && Object.keys(previous).length === Object.keys(task).length && Object.entries(task).every(([key, value]) => previous[key] === value)) return;
+    tasks.set(task.id, task);
+    if (!silent) changed(task);
+  };
+  const told = (entry, text2, silent) => {
+    const notice = /^\s*<task-notification>([\s\S]*)<\/task-notification>\s*$/.exec(text2)?.[1];
+    if (notice === void 0) return;
+    const status = ended[tag(notice, "status")];
+    if (status === void 0) return;
+    const ids = [...notice.matchAll(/<task-id>([\s\S]*?)<\/task-id>/g)].map((match) => match[1].trim());
+    const file = ids.length === 1 ? tag(notice, "output-file") : "";
+    const exit = ids.length === 1 ? /exit code (-?\d+)/.exec(tag(notice, "summary"))?.[1] : void 0;
+    for (const id of ids) {
+      const task = tasks.get(id);
+      if (task === void 0 || at(entry) < (task.observedAt ?? task.started)) continue;
+      keep({ ...task, status, observedAt: at(entry), ended: at(entry), ...file === "" ? {} : { output: file }, ...exit === void 0 ? {} : { exit: Number(exit) } }, silent);
+    }
+  };
+  return {
+    transcript(path) {
+      transcript = path;
+    },
+    async read(entry, silent = false) {
+      if (entry.isSidechain === true) return;
+      if (entry.type === "assistant") {
+        for (const use2 of blocks(entry)) {
+          if (use2.type === "tool_use") tools.set(use2.id, { tool: use2.name, input: object3(use2.input), started: at(entry) });
+        }
+        return;
+      }
+      if (entry.type === "attachment" && object3(entry.attachment).type === "queued_command") return told(entry, string7(object3(entry.attachment).prompt), silent);
+      if (entry.type !== "user") return;
+      const result = object3(entry.toolUseResult ?? entry.tool_use_result);
+      const results = blocks(entry).filter((block) => block.type === "tool_result");
+      const use = results[0]?.tool_use_id;
+      const started = tools.get(use);
+      if (started?.tool === "TaskStop" && results[0]?.is_error !== true) {
+        const task = tasks.get(string7(result.task_id));
+        const stopped = /^Successfully stopped task: ([A-Za-z0-9_-]+)(?: \(|$)/.exec(string7(result.message))?.[1];
+        if (task !== void 0 && !terminal(task) && at(entry) >= (task.observedAt ?? task.started) && task.id === started.input.task_id && task.id === stopped) {
+          keep({ ...task, status: "stopped", observedAt: at(entry), ended: at(entry) }, silent);
+        }
+      }
+      const forked = result.success === true && result.status === "forked" && result.background === true;
+      const helper = result.isAsync === true || forked;
+      const id = string7(result.backgroundTaskId) || (helper ? string7(result.agentId) : started?.tool === "Monitor" && results[0]?.is_error !== true ? string7(result.taskId) : "");
+      if (/^[A-Za-z0-9_-]+$/.test(id)) {
+        const previous = tasks.get(id);
+        const body = results.map((block) => typeof block.content === "string" ? block.content : "").join("\n");
+        const file = string7(result.outputFile) || /(?:Output is being written to|output_file): (\S+?)\.?(?:\s|$)/.exec(body)?.[1];
+        keep({
+          id,
+          kind: started?.tool === "Agent" || helper ? "local_agent" : started?.tool === "Monitor" ? "monitor" : "local_bash",
+          what: string7(started?.input.description) || (forked ? string7(started?.input.skill) || string7(result.commandName) : "") || previous?.what || id,
+          status: "running",
+          observedAt: at(entry),
+          started: started?.started ?? previous?.started ?? at(entry),
+          ...string7(started?.input.command) === "" ? {} : { command: started.input.command },
+          ...use === void 0 ? {} : { use },
+          ...previous,
+          ...previous !== void 0 && at(entry) > (previous.observedAt ?? previous.ended ?? previous.started) ? { status: "running", observedAt: at(entry), ended: void 0 } : {},
+          output: file || previous?.output || await output(id)
+        }, silent);
+      }
+      for (const result2 of results) tools.delete(result2.tool_use_id);
+      for (const text2 of texts(entry)) told(entry, text2, silent);
+    },
+    async poll(silent = false) {
+      for (const task of tasks.values()) {
+        if (task.kind === "local_agent") {
+          const canonical = transcript === void 0 ? void 0 : join4(dirname(transcript), session, "subagents", `agent-${task.id}.jsonl`);
+          const seen = await helperActivity(canonical ?? task.output) ?? (canonical === void 0 ? void 0 : await helperActivity(task.output));
+          const fresh = seen !== void 0 && seen.observedAt > (task.ended ?? 0) && seen.observedAt >= (task.observedAt ?? task.started);
+          if (fresh) {
+            const { ended: _ended, ...previous } = task;
+            keep({ ...previous, status: seen.status === "completed" ? "completed" : now() - seen.observedAt <= ACTIVITY_WINDOW && seen.observedAt <= now() + 5e3 ? seen.status : "unknown", observedAt: seen.observedAt, ...seen.endedAt === void 0 ? {} : { ended: seen.endedAt }, ...seen.tool === "" ? {} : { activity: activityKind(seen.tool), activityTool: seen.tool } }, silent);
+          } else if (terminal(task) && seen?.tool) keep({ ...task, activity: activityKind(seen.tool), activityTool: seen.tool }, silent);
+          else if (!terminal(task) && now() - (task.observedAt ?? task.started) > ACTIVITY_WINDOW) keep({ ...task, status: "unknown" }, silent);
+          continue;
+        }
+        if (task.status !== "running") continue;
+        const file = await open3(task.output, "r").catch(() => void 0);
+        if (file === void 0) continue;
+        try {
+          const { size, mtimeMs } = await file.stat();
+          const length = Math.min(512, size);
+          const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, size - length);
+          const marker = /(?:^|\n)\[(?:exited with code (-?\d+)|(killed))\]\s*$/.exec(buffer.subarray(0, bytesRead).toString("utf8"));
+          if (marker?.[2] === "killed") keep({ ...task, status: "stopped", ended: mtimeMs }, silent);
+          else if (marker?.[1] !== void 0) keep({ ...task, status: Number(marker[1]) === 0 ? "completed" : "failed", ended: mtimeMs, exit: Number(marker[1]) }, silent);
+        } catch {
+        } finally {
+          await file.close();
+        }
+      }
+    },
+    unconfirmed(silent = false) {
+      tools.clear();
+      for (const task of tasks.values()) if (!terminal(task)) keep({ ...task, status: "unknown" }, silent);
+    },
+    snapshot() {
+      return [...tasks.values()];
+    },
+    stopped(silent = false) {
+      tools.clear();
+      for (const task of tasks.values()) {
+        if (task.status === "running") keep({ ...task, status: "stopped", ended: Date.now() }, silent);
+      }
+    },
+    publish() {
+      for (const task of tasks.values()) changed(task);
+    }
+  };
+}
+
+// src/background-discovery.mjs
+import { StringDecoder } from "node:string_decoder";
+import { open as open4 } from "node:fs/promises";
+function backgroundDiscovery(env, now = Date.now) {
+  const readers = /* @__PURE__ */ new Map();
+  const reading = /* @__PURE__ */ new Map();
+  const read2 = async (root, session, path) => {
+    const file = await open4(path, "r").catch(() => void 0);
+    if (file === void 0) return [];
+    try {
+      const { size, ino } = await file.stat();
+      let cached = readers.get(path);
+      if (cached === void 0 || size < cached.offset || cached.ino !== ino) {
+        cached = { reader: backgroundTasks(root, session, env, () => {
+        }, now), offset: 0, remainder: "", decoder: new StringDecoder("utf8"), ino };
+        cached.reader.transcript(path);
+        readers.set(path, cached);
+      }
+      while (cached.offset < size) {
+        const length = Math.min(64e3, size - cached.offset);
+        const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, cached.offset);
+        if (bytesRead === 0) break;
+        cached.offset += bytesRead;
+        const lines = (cached.remainder + cached.decoder.write(buffer.subarray(0, bytesRead))).split("\n");
+        cached.remainder = lines.pop();
+        for (const line of lines) {
+          let entry;
+          try {
+            entry = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          await cached.reader.read(entry, true);
+        }
+      }
+      await cached.reader.poll(true);
+      return cached.reader.snapshot();
+    } finally {
+      await file.close();
+    }
+  };
+  return {
+    read(root, session, path) {
+      const current = reading.get(path);
+      if (current !== void 0) return current;
+      const pending = read2(root, session, path).finally(() => reading.delete(path));
+      reading.set(path, pending);
+      return pending;
+    },
+    retain(paths) {
+      for (const path of readers.keys()) if (!paths.has(path)) readers.delete(path);
+    }
+  };
+}
+
+// src/tmux-binary.mjs
+import { execFile as execFile2 } from "node:child_process";
+import { createHash as createHash2, randomUUID } from "node:crypto";
+import { mkdir as mkdirCache, readFile, rename, rm as rmPart, writeFile as writePart } from "node:fs/promises";
+import { homedir as homedir5 } from "node:os";
+import { delimiter as delimiter2, join as join5 } from "node:path";
+var KNOWN = () => ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", join5(homedir5(), ".nix-profile", "bin"), "/run/current-system/sw/bin", "/nix/var/nix/profiles/default/bin", join5(homedir5(), ".local", "bin")];
+var tmuxRuns = (file) => new Promise((resolve2) => {
+  execFile2(file, ["-V"], { timeout: 5e3, windowsHide: true }, (error) => resolve2(error === null));
+});
+var cacheFolder = (env) => process.platform === "darwin" ? join5(homedir5(), "Library", "Caches", "geckit-claude-qwen") : join5(env.XDG_CACHE_HOME || join5(homedir5(), ".cache"), "geckit-claude-qwen");
+var binaryList = () => readFile(new URL("./tmux-binaries.json", import.meta.url), "utf8").then(JSON.parse, () => ({ files: {} }));
+async function locateTmux({ env = process.env, folder = cacheFolder(env), binaries = binaryList, download = fetch, known = KNOWN() } = {}) {
+  if (process.platform !== "darwin" && process.platform !== "linux") throw new Error("Claude Code (tmux) runs on macOS and Linux only.");
+  const seen = /* @__PURE__ */ new Set();
+  for (const directory of [...(env.PATH ?? "").split(delimiter2), ...known]) {
+    if (directory === "" || seen.has(directory)) continue;
+    seen.add(directory);
+    const file2 = join5(directory, "tmux");
+    if (await tmuxRuns(file2)) return { file: file2, server: [] };
+  }
+  const install = `Install tmux (${process.platform === "darwin" ? "brew install tmux" : "for example sudo apt install tmux"}) and try again.`;
+  const { version, files } = await binaries();
+  const target = `${process.platform}-${process.arch}`;
+  const entry = files?.[target];
+  if (entry === void 0) throw new Error(`tmux is not installed. ${install}`);
+  const file = join5(folder, `tmux-${version}-${target}`);
+  if (!await tmuxRuns(file)) {
+    try {
+      const response = await download(entry.url);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (createHash2("sha256").update(bytes).digest("hex") !== entry.sha256) throw new Error("checksum mismatch");
+      await mkdirCache(folder, { recursive: true });
+      const part = `${file}.${randomUUID()}.part`;
+      await writePart(part, bytes, { mode: 493 });
+      await rename(part, file).catch(async (error) => {
+        await rmPart(part, { force: true });
+        throw error;
+      });
+    } catch (error) {
+      throw new Error(`tmux is not installed and its copy could not be downloaded (${error.message}). ${install}`);
+    }
+    if (!await tmuxRuns(file)) throw new Error(`tmux is not installed and the downloaded copy does not run here. ${install}`);
+  }
+  return { file, server: ["-L", "geckit"] };
+}
+var located;
+var findTmux = () => located ??= locateTmux().catch((error) => {
+  located = void 0;
+  throw error;
+});
+
+// src/qwen-config.mjs
+import { execFile as execFile3 } from "node:child_process";
+import { chmod, mkdir, readFile as readFile2, rm as rm2, writeFile } from "node:fs/promises";
+import { homedir as homedir6 } from "node:os";
+import { join as join6 } from "node:path";
+var DEFAULTS = {
+  baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+  model: "qwen4-max",
+  smallModel: "qwen3.8-flash",
+  contextTokens: 256e3,
+  keychainService: "qwen-token-plan"
+};
+var CATALOG = [
+  { model: "qwen4-max", label: "Qwen 4 Max", description: "Main model, default" },
+  { model: "qwen3.8-max", label: "Qwen 3.8 Max" },
+  { model: "qwen3.8-flash", label: "Qwen 3.8 Flash", description: "Fast, for small tasks" },
+  { model: "kimi-k2.7-code", label: "Kimi K2.7 Code" },
+  { model: "glm-5.3", label: "GLM 5.3" },
+  { model: "deepseek-v4-pro-0813", label: "DeepSeek V4 Pro" }
+];
+var object4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var string8 = (value) => typeof value === "string" ? value : "";
+var positive = (value, fallback) => Number.isSafeInteger(value) && value > 0 ? value : fallback;
+function configFile() {
+  const xdg = string8(process.env.XDG_CONFIG_HOME);
+  return join6(xdg === "" ? join6(homedir6(), ".config") : xdg, "geckit-claude-qwen", "config.json");
+}
+function cacheDir() {
+  const xdg = string8(process.env.XDG_CACHE_HOME);
+  if (xdg !== "") return join6(xdg, "geckit-claude-qwen");
+  return process.platform === "darwin" ? join6(homedir6(), "Library", "Caches", "geckit-claude-qwen") : join6(homedir6(), ".cache", "geckit-claude-qwen");
+}
+var keychainKey = (service) => process.platform === "darwin" ? new Promise((done) => execFile3("security", ["find-generic-password", "-s", service, "-w"], { timeout: 5e3, windowsHide: true }, (error, stdout) => done(error ? "" : stdout.trim()))) : Promise.resolve("");
+async function readConfig() {
+  try {
+    return object4(JSON.parse(await readFile2(configFile(), "utf8")));
+  } catch {
+    return {};
+  }
+}
+async function connection() {
+  const file = await readConfig();
+  const env = process.env;
+  const apiKey = string8(file.apiKey) || string8(env.QWEN_API_KEY) || string8(env.ANTHROPIC_AUTH_TOKEN) || await keychainKey(string8(file.keychainService) || DEFAULTS.keychainService);
+  const listed = Array.isArray(file.models) ? file.models.map(object4).filter((one) => string8(one.model) !== "") : [];
+  const models = listed.length > 0 ? listed.map((one) => ({ model: string8(one.model), label: string8(one.label) || string8(one.model), ...string8(one.description) === "" ? {} : { description: string8(one.description) } })) : CATALOG;
+  return {
+    apiKey: apiKey === "" ? void 0 : apiKey,
+    baseUrl: string8(file.baseUrl) || string8(env.QWEN_BASE_URL) || DEFAULTS.baseUrl,
+    model: string8(file.model) || string8(env.CQ_MODEL) || DEFAULTS.model,
+    smallModel: string8(file.smallModel) || string8(env.CQ_SMALL_MODEL) || DEFAULTS.smallModel,
+    contextTokens: positive(file.contextTokens, positive(Number(env.CQ_CONTEXT), DEFAULTS.contextTokens)),
+    models
+  };
+}
+function qwenEnv(found) {
+  return {
+    ANTHROPIC_BASE_URL: found.baseUrl,
+    ANTHROPIC_AUTH_TOKEN: found.apiKey,
+    ANTHROPIC_MODEL: found.model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: found.model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: found.model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: found.smallModel,
+    ANTHROPIC_SMALL_FAST_MODEL: found.smallModel,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(found.contextTokens)
+  };
+}
+function qwenModels(found) {
+  return found.models.map((one) => ({
+    value: one.model,
+    name: one.label,
+    ...one.description === void 0 ? {} : { says: one.description },
+    ...one.model === found.model ? { isDefault: true } : {},
+    contextWindow: found.contextTokens
+  }));
+}
+async function writeSettings(found, geckitMd) {
+  const directory = cacheDir();
+  await mkdir(directory, { recursive: true, mode: 448 });
+  const path = join6(directory, "settings.json");
+  const settings = {
+    claudeMdExcludes: [geckitMd],
+    modelPicker: { replaceBuiltInOptions: true, options: found.models },
+    env: qwenEnv(found)
+  };
+  await writeFile(path, JSON.stringify(settings), { mode: 384 });
+  await chmod(path, 384);
+  return path;
+}
+var removeSettings = () => rm2(join6(cacheDir(), "settings.json"), { force: true }).catch(() => void 0);
+var KEY_MISSING = 'Qwen API key is not configured. Put {"apiKey":"..."} into ~/.config/geckit-claude-qwen/config.json, or start GeckIt with QWEN_API_KEY set, or on macOS run: security add-generic-password -U -s qwen-token-plan -a "$USER" -w';
+
+// src/provider.mjs
+var FAMILY = "plugin:claude-qwen";
+var mirror = (id) => id.startsWith(`${FAMILY}:`) ? id : `${FAMILY}:${id}`;
+var native = (id) => id.startsWith(`${FAMILY}:`) ? id.slice(FAMILY.length + 1) : id;
+var typingDelay = () => 15 + Math.floor(Math.random() * 31);
+var object5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var string9 = (value) => typeof value === "string" ? value : "";
+var quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+var terminalArgs = (options, settings) => [
+  "--permission-mode",
+  options.mode,
+  "--settings",
+  settings,
+  ...options.model === void 0 ? [] : ["--model", options.model],
+  ...options.resume ? ["--resume", options.id] : ["--session-id", options.id],
+  ...options.resume || options.fork === void 0 ? [] : ["--fork-session", "--resume", options.fork.from, ...options.fork.at === void 0 ? [] : ["--resume-session-at", options.fork.at]],
+  ...options.browser === void 0 ? [] : ["--no-chrome", "--plugin-dir", options.browser.pluginDir, "--append-system-prompt", options.browser.rule]
+];
+var plain2 = (text2) => text2.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replaceAll("\xA0", " ");
+function terminalScreen(text2) {
+  const lines = plain2(text2).replace(/(Claude Code will automatically (?:deny|block) this request)\s+in\s+\d+:\d{2}(?=,\s+to avoid\b)/g, "$1").split("\n").map((line) => line.trimEnd());
+  const bottom = lines.findLastIndex((line) => line !== "");
+  const emptyRail = /^ +│$/;
+  const tail = lines.slice(Math.max(0, bottom - 1), bottom + 1);
+  if (tail.length === 2 && tail.every((line) => line.endsWith("\u2502")) && tail.some((line) => emptyRail.test(line))) {
+    for (let row = bottom; row >= 0 && lines[row].endsWith("\u2502"); row--) {
+      lines[row] = lines[row].slice(0, -1).trimEnd();
+    }
+  }
+  const trust = /Quick safety check:\s*Is this a project you created or one you trust\?/i.test(lines.join("\n")) && /Enter to confirm/i.test(text2);
+  const trustFocus = lines.some((line) => /^\s*[❯›>]\s*No, exit\s*$/.test(line)) ? 0 : lines.some((line) => /^\s*[❯›>]\s*Yes, I trust this folder\s*$/.test(line)) ? 1 : -1;
+  const prompt = lines.findLastIndex((line) => /^\s*[❯›>](?:\s|$)/.test(line) && !/^\s*[❯›>]\s*(?:\d+[.)]|\[[ ✓✔xX]\]\s+|(?:Submit|Next|Enable selected)\s*$)/.test(line));
+  const selected = lines.findLastIndex((line) => /^\s*[❯›>]\s*(?:\d+[.)]\s+|(?:Submit|Next)\s*$)/.test(line));
+  const review = lines.some((line) => line.trim() === "Review your answers") && /(?:^|\n)\s*(?:[❯›>]\s*)?1[.)]\s+Submit answers\s*\n\s*(?:[❯›>]\s*)?2[.)]\s+Cancel\s*$/.test(lines.join("\n"));
+  const hookAt = lines.slice(0, selected).findLastIndex((line) => /^\s*(?:[│┃]\s*)?Hook PreToolUse:\S+ requires confirmation for this command:\s*$/.test(line));
+  const hook = hookAt !== -1 && /(?:^|\n)\s*Do you want to proceed\?\s*\n\s*(?:[❯›>]\s*)?1[.)]\s+Yes\s*\n\s*(?:[❯›>]\s*)?2[.)]\s+No\s*(?:\n\s*Esc to cancel[^\n]*)?\s*$/.test(lines.slice(hookAt).join("\n"));
+  const mcpAt = lines.findLastIndex((line) => /^\s*\d+ new MCP servers? found in this project\s*$/.test(line));
+  const footer = lines.findLastIndex((line) => line.trim() !== "");
+  if (mcpAt > prompt && /Space to select\s*·\s*Esc to reject all\s*$/.test(lines[footer] ?? "")) {
+    const titleEnd = lines.findIndex((line, at2) => at2 > mcpAt && /^\s*(?:[❯›>]\s*)?\[[ ✓✔xX]\]\s+/.test(line));
+    const rows = lines.slice(titleEnd, footer).filter((line) => line.trim() !== "");
+    if (titleEnd !== -1 && rows.length > 1 && rows.at(-1).replace(/^\s*[❯›>]\s*/, "").trim() === "Enable selected" && rows.slice(0, -1).every((line) => /^\s*(?:[❯›>]\s*)?\[[ ✓✔xX]\]\s+\S/.test(line))) {
+      const focus = rows.findIndex((line) => /^\s*[❯›>]/.test(line));
+      if (focus !== -1) {
+        const options = rows.map((line, at2) => ({ label: line.replace(/^\s*[❯›>]\s*/, "").trim(), key: at2 < rows.length - 1 ? "Space" : "Enter" }));
+        options.push({ label: "Reject all", key: "Escape" });
+        const title = lines.slice(mcpAt, titleEnd).map((line) => line.trim()).filter(Boolean).join("\n");
+        return { kind: "question", title, options, focus, signature: JSON.stringify({ title, options }), trust, trustFocus, multiple: true };
+      }
+    }
+  }
+  if (selected !== -1 && selected > prompt && (hook || review || /Enter to (?:select|confirm)|Esc to (?:cancel|go back)|↑.*↓|up.*down.*select/i.test(lines.slice(selected + 1).join("\n")))) {
+    const choice = /^\s*(?:[❯›>]\s*)?(\d+)[.)]\s+(.+)$/;
+    const groups = [];
+    for (const [at2, line] of lines.entries()) {
+      const match = choice.exec(line);
+      if (match === null) continue;
+      const option = { at: at2, number: Number(match[1]), label: match[2].trim() };
+      if (option.number !== (groups.at(-1)?.at(-1)?.number ?? 0) + 1) groups.push([]);
+      if (groups.length === 0) groups.push([]);
+      groups.at(-1).push(option);
+    }
+    const group = groups.find((options2) => options2.some((option) => option.at === selected)) ?? groups.findLast((options2) => options2.some((option) => option.at < selected && /^\[[ ✓✔xX]\]\s/.test(option.label))) ?? [];
+    const multiple = group.some((option) => /^\[[ ✓✔xX]\]\s/.test(option.label));
+    if (multiple) {
+      const submit = lines.findIndex((line, at2) => at2 > (group.findLast((option) => /^\[[ ✓✔xX]\]\s/.test(option.label))?.at ?? selected) && /^\s*(?:[❯›>]\s*)?(?:Submit|Next)\s*$/.test(line));
+      if (submit !== -1) {
+        const input = group.findLast((option) => option.at < submit);
+        if (input !== void 0) input.input = true;
+        group.push({ at: submit, label: lines[submit].replace(/^\s*[❯›>]\s*/, "").trim() });
+        group.sort((one, other) => one.at - other.at);
+      }
+    }
+    const first = group[0]?.at ?? selected;
+    const border = lines.slice(0, first).findLastIndex((line) => /^\s*[─━-]{3}/.test(line));
+    const above = lines.slice(border + 1, first).filter((line) => line.trim() !== "");
+    const title = (hook ? lines.slice(hookAt, first) : review ? lines.slice(lines.findLastIndex((line, at2) => at2 < first && line.trim() === "Review your answers"), first) : above.slice(-6)).map((line) => line.trim()).join("\n").trim() || "Choose an option";
+    const options = group.map(({ number, label, input }) => ({ number, label, ...input ? { input } : {} }));
+    const focus = group.findIndex((option) => option.at === selected);
+    const signature = JSON.stringify({ title, options });
+    return { kind: "question", title, options, focus, signature, trust, trustFocus, multiple };
+  }
+  const busy = lines.some((line) => /^\s*[✻✽✶✳✢·*].*(?:…|\.\.\.(?=\s|[│┃(]|$)|esc to interrupt|ctrl\+c to interrupt|escape to interrupt)/i.test(line));
+  const bordered = prompt > 0 && /^\s*[─━-]{3}/.test(lines[prompt - 1]) && /^\s*[─━-]{3}/.test(lines[prompt + 1] ?? "");
+  const blockedAt = lines.slice(0, prompt).findLastIndex((line) => /^\s*[●•]?\s*UserPromptSubmit operation blocked by hook:\s*$/.test(line));
+  const blocked = bordered && blockedAt !== -1 ? lines.slice(blockedAt, prompt - 1).join("\n").replace(/^\s*[●•]\s*/, "").split("\n\nOriginal prompt:")[0].trim() : void 0;
+  return { kind: busy ? "working" : bordered ? "idle" : "unknown", trust, trustFocus, ...blocked === void 0 ? {} : { blocked } };
+}
+var bare = (label) => label.replace(/^\[[ ✓✔xX]\]\s+/, "").trim();
+function questionText(screen, asked) {
+  const shown2 = new Set(screen.options.map((option) => bare(option.label)));
+  for (const raw of asked?.questions ?? []) {
+    const one = object5(raw);
+    const options = Array.isArray(one.options) ? one.options.map(object5) : [];
+    const labels = options.map((option) => string9(option.label)).filter(Boolean);
+    if (string9(one.question) === "" || labels.length === 0 || !labels.every((label) => shown2.has(label))) continue;
+    const described = options.filter((option) => string9(option.description) !== "").map((option) => `\u2022 ${string9(option.label)}: ${string9(option.description)}`);
+    return [string9(one.header), string9(one.question), ...described.length > 0 ? ["", ...described] : []].filter((line, at2) => at2 > 0 || line !== "").join("\n");
+  }
+  return screen.title;
+}
+function holdTmux(runtime, options, hear, left, sent = () => {
+}, log = () => {
+}) {
+  const { claudeCommand: claudeCommand2, OFF_PLAN: OFF_PLAN2, planOnly: planOnly2, claudeState: claudeState2, readClaude: readClaude2, claudeFile: claudeFile2 } = runtime;
+  const environment = () => Object.fromEntries(Object.entries(planOnly2()).filter(([key]) => !key.startsWith("GECKIT_") && !OFF_PLAN2.includes(key)));
+  const program = runtime.tmux ?? findTmux;
+  const tmux = (args, input) => program().then(({ file, server }) => new Promise((resolve2, reject) => {
+    const child = execFile4(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
+      if (error !== null) reject(new Error(stderr.trim() || error.message));
+      else resolve2(stdout.trim());
+    });
+    if (input !== void 0) child.stdin?.end(input);
+  }));
+  if (process.platform === "win32" || options.root.startsWith("ssh://")) throw new Error("tmux mode is available for local macOS and Linux projects.");
+  const name = `claude-${options.id.slice(0, 8)}-${randomUUID2().slice(0, 8)}`;
+  const alive = () => tmux(["display-message", "-p", "-t", name, "#{pane_dead}"]).then((dead) => dead !== "1", () => false);
+  const state = claudeState2(options.root);
+  let offset = 0;
+  let remainder = Buffer.alloc(0);
+  let running = false;
+  let ended2 = false;
+  let turn = false;
+  let stopping = false;
+  let activity = false;
+  let failure = "";
+  let blocked = false;
+  let previousBlock;
+  let idle = 0;
+  let pending;
+  let asked;
+  let answering = false;
+  let reading = Promise.resolve();
+  let poll;
+  let polls = 0;
+  let starting;
+  let trustHandled = false;
+  let imagesDirectory;
+  let submitting = false;
+  const emit = (items = [], gone = [], signals = []) => {
+    if (ended2) return;
+    for (const signal of signals) {
+      if (signal.kind === "begun") log("info", "session.turn.begun", { session: options.id });
+      if (signal.kind === "ended") log(signal.how === "failed" ? "warn" : "info", "session.turn.ended", { session: options.id, outcome: signal.how });
+    }
+    hear({ items, gone, signals });
+  };
+  const tasks = backgroundTasks(options.root, options.id, environment(), (task) => emit([], [], [{ kind: "task", task }]));
+  const read2 = async () => {
+    const path = await claudeFile2(options.root, options.id);
+    if (path === void 0) return;
+    tasks.transcript(path);
+    const size = (await stat3(path)).size;
+    if (size < offset) {
+      offset = 0;
+      remainder = Buffer.alloc(0);
+    }
+    if (size === offset) return;
+    const file = await open5(path, "r");
+    let bytes;
+    try {
+      bytes = Buffer.alloc(size - offset);
+      const result = await file.read(bytes, 0, bytes.length, offset);
+      bytes = bytes.subarray(0, result.bytesRead);
+      offset += result.bytesRead;
+    } finally {
+      await file.close();
+    }
+    const joined = Buffer.concat([remainder, bytes]);
+    const end = joined.lastIndexOf(10);
+    if (end < 0) {
+      remainder = joined;
+      return;
+    }
+    remainder = joined.subarray(end + 1);
+    for (const line of joined.subarray(0, end).toString("utf8").split("\n")) {
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      await tasks.read(entry);
+      if (entry["isSidechain"] === true) continue;
+      if (entry["type"] === "system" && entry["subtype"] === "local_command" && entry["commandRun"] !== void 0) activity = true;
+      if (entry["isMeta"] === true) continue;
+      const type = string9(entry["type"]);
+      for (const raw of Array.isArray(object5(entry["message"])["content"]) ? entry["message"]["content"] : []) {
+        const block = object5(raw);
+        if (type === "assistant" && block["type"] === "tool_use" && block["name"] === "AskUserQuestion") asked = { id: string9(block["id"]), questions: Array.isArray(object5(block["input"])["questions"]) ? block["input"]["questions"] : [] };
+        else if (type === "user" && block["type"] === "tool_result" && asked !== void 0 && block["tool_use_id"] === asked.id) asked = void 0;
+      }
+      if (type === "cost-state") {
+        const cost = entry["totalCostUSD"];
+        if (typeof cost === "number") emit([], [], [{ kind: "spend", cost }]);
+        continue;
+      }
+      if (type !== "assistant" && type !== "user" && type !== "system" && type !== "rate_limit_event") continue;
+      const parsed = readClaude2(state, type === "user" ? { ...entry, tool_use_result: entry["toolUseResult"] } : entry);
+      const rejection = parsed.signals.find((signal) => signal.kind === "ended" && signal.how === "blocked") ?? (typeof state.hookBlocked === "string" ? { text: state.hookBlocked } : void 0);
+      if (rejection !== void 0) {
+        failure = rejection.text ?? "Blocked by hook.";
+        blocked = true;
+        activity = true;
+      }
+      const model = type === "assistant" ? string9(object5(entry["message"])["model"]) : "";
+      if (type === "assistant" && parsed.items.length > 0) activity = true;
+      if (!turn && parsed.items.some((item) => item.kind === "theirs")) {
+        turn = true;
+        emit([], [], [{ kind: "begun" }]);
+      }
+      if (type === "assistant" && entry["isApiErrorMessage"] === true) {
+        failure = string9(object5(entry["message"])["content"]?.find?.((part) => part.type === "text")?.text) || "Claude Code API request failed.";
+        activity = true;
+      } else if (model !== "" && model !== "<synthetic>") failure = "";
+      emit(parsed.items, parsed.gone, [...parsed.signals.filter((signal) => signal.kind !== "ended" && signal.kind !== "asks"), ...model === "" || model === "<synthetic>" ? [] : [{ kind: "model", model }]]);
+    }
+  };
+  const clearImages = async () => {
+    if (imagesDirectory === void 0) return;
+    const directory = imagesDirectory;
+    imagesDirectory = void 0;
+    await rm3(directory, { recursive: true, force: true });
+  };
+  const imagesIn = async (images) => {
+    if (images.length === 0) return [];
+    imagesDirectory ??= await mkdtemp(join7(tmpdir(), "claude-images-"));
+    const extensions = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp" };
+    const paths = [];
+    for (const image of images) {
+      const path = join7(imagesDirectory, `${randomUUID2()}${extensions[image.media] ?? ".img"}`);
+      await writeFile2(path, Buffer.from(image.data, "base64"), { mode: 384, flag: "wx" });
+      paths.push(path);
+    }
+    return paths;
+  };
+  const resolveQuestion = () => {
+    if (pending === void 0) return;
+    emit([], [`card:${pending.id}`], [{ kind: "resolved", ask: pending.id }]);
+    pending = void 0;
+  };
+  const ask = (screen) => {
+    const question = questionText(screen, asked);
+    if (pending?.signature === screen.signature && pending.question === question) return;
+    resolveQuestion();
+    pending = { ...screen, question, id: `terminal:${randomUUID2()}` };
+    emit([], [], [{ kind: "asks", ask: pending.id, wanted: { kind: "question", question, choices: screen.options.map((option) => option.label) } }]);
+  };
+  const confirmTrust = async (screen) => {
+    if (!screen.trust || trustHandled || screen.trustFocus === -1) return;
+    if (screen.trustFocus === 0) {
+      await tmux(["send-keys", "-t", name, "Down"]);
+      await delay(700);
+      screen = terminalScreen(await tmux(["capture-pane", "-p", "-t", name]));
+    }
+    if (!screen.trust || screen.trustFocus !== 1) return;
+    await tmux(["send-keys", "-t", name, "Enter"]);
+    trustHandled = true;
+  };
+  const inspect = async () => {
+    if (!running || ended2 || answering || submitting) return;
+    const text2 = await tmux(["capture-pane", "-p", "-t", name]);
+    if (ended2) return;
+    const screen = terminalScreen(text2);
+    if (turn && screen.kind === "idle" && screen.blocked !== void 0 && screen.blocked !== previousBlock) {
+      failure = screen.blocked;
+      blocked = true;
+      activity = true;
+    }
+    if (screen.trust && !trustHandled) {
+      await confirmTrust(screen);
+      return;
+    }
+    if (screen.kind === "question") {
+      idle = 0;
+      activity = true;
+      ask(screen);
+    } else {
+      resolveQuestion();
+      if (screen.kind === "working") {
+        activity = true;
+        if (!turn) {
+          turn = true;
+          emit([], [], [{ kind: "begun" }]);
+        }
+      }
+      if (turn && screen.kind === "idle" && (activity || stopping) && remainder.length === 0) idle += 1;
+      else idle = 0;
+      if (idle >= 2) {
+        await read2();
+        if (remainder.length !== 0) {
+          idle = 0;
+          return;
+        }
+        if (!await alive()) throw new Error("Claude Code exited.");
+        turn = false;
+        await clearImages();
+        emit([], [], [{ kind: "ended", how: stopping ? "stopped" : blocked ? "blocked" : failure === "" ? "done" : "failed", ...failure === "" ? {} : { text: failure } }]);
+        stopping = false;
+        activity = false;
+        idle = 0;
+      }
+    }
+  };
+  const catchUp = () => {
+    reading = reading.then(async () => {
+      if (submitting) return;
+      if (++polls % 4 === 0 && !await alive()) throw new Error("Claude Code exited.");
+      await read2();
+      await tasks.poll();
+      await inspect();
+    }).catch(async () => {
+      if (!running || ended2) return;
+      if (await alive()) return;
+      if (turn) emit([], [], [{ kind: "ended", how: "failed", text: "Claude Code exited." }]);
+      void close();
+    });
+    return reading;
+  };
+  const start = async (recovering = false) => {
+    if (ended2 || stopping) return;
+    const path = await claudeFile2(options.root, options.id);
+    if (!recovering && path !== void 0) {
+      offset = (await stat3(path)).size;
+      if (offset > 0) {
+        const lines = createInterface4({ input: createReadStream(path, { end: offset - 1 }), crlfDelay: Infinity });
+        try {
+          for await (const line of lines) {
+            let entry;
+            try {
+              entry = JSON.parse(line);
+            } catch {
+              continue;
+            }
+            await tasks.read(entry, true);
+          }
+        } finally {
+          lines.close();
+        }
+        tasks.transcript(path);
+        tasks.unconfirmed(true);
+        await tasks.poll(true);
+        tasks.publish();
+      }
+    }
+    const env = environment();
+    const omitted = [...OFF_PLAN2, ...Object.keys(planOnly2()).filter((key) => key.startsWith("GECKIT_"))];
+    const config = env.CLAUDE_CONFIG_DIR ?? join7(homedir7(), ".claude");
+    const settings = runtime.launchSettings === void 0 ? JSON.stringify({ claudeMdExcludes: [join7(config, "GECKIT.md")] }) : await runtime.launchSettings(options, env);
+    const launch = ["exec", "env", ...omitted.flatMap((key) => ["-u", key]), `PATH=${env.PATH ?? ""}`, ...env.CLAUDE_CONFIG_DIR === void 0 ? [] : [`CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`], claudeCommand2(env), ...terminalArgs(recovering && path !== void 0 ? { ...options, resume: true } : options, settings)].map(quote).join(" ");
+    if (ended2 || stopping) return;
+    await tmux(["new-session", "-d", "-s", name, "-x", "140", "-y", "50", "-c", options.root, launch, ";", "set-option", "-p", "-t", name, "remain-on-exit", "on"]);
+    if (ended2 || stopping) {
+      await tmux(["kill-session", "-t", name]).catch(() => void 0);
+      return;
+    }
+    running = true;
+    log("info", "session.started", { session: options.id, resumed: options.resume === true || recovering && path !== void 0 });
+    poll = setInterval(() => {
+      void catchUp();
+    }, 500);
+  };
+  const waitForPrompt = async () => {
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      if (ended2 || stopping) throw new Error("Claude Code session ended before input was ready.");
+      if (!await alive()) {
+        const output2 = plain2(await tmux(["capture-pane", "-p", "-S", "-50", "-t", name]).catch(() => "")).trim().slice(-2e3);
+        throw new Error(["Claude Code exited before it was ready for input.", output2].filter(Boolean).join("\n"));
+      }
+      if (answering) {
+        attempt = 0;
+        await delay(100);
+        continue;
+      }
+      const screen = terminalScreen(await tmux(["capture-pane", "-p", "-t", name]));
+      if (screen.trust && !trustHandled) await confirmTrust(screen);
+      else if (screen.kind === "question") {
+        attempt = 0;
+        ask(screen);
+      } else {
+        resolveQuestion();
+        if (screen.kind === "idle") return;
+      }
+      await delay(100);
+    }
+    const output = plain2(await tmux(["capture-pane", "-p", "-S", "-50", "-t", name]).catch(() => "")).trim().slice(-2e3);
+    throw new Error(["Claude Code did not become ready for input.", output].filter(Boolean).join("\n"));
+  };
+  const keys = async (text2, ready = () => {
+    if (ended2 || stopping) throw new Error("Claude Code session ended before input was sent.");
+  }, submit = true, prefix) => {
+    const characters = Array.from(text2);
+    const pasteAt = prefix ?? (characters.length > 80 ? 12 : characters.length);
+    for (const character of characters.slice(0, pasteAt)) {
+      await ready?.();
+      if (character === "\n") {
+        await tmux(["send-keys", "-l", "-t", name, "\\"]);
+        await tmux(["send-keys", "-t", name, "Enter"]);
+      } else {
+        await tmux(["send-keys", "-l", "-t", name, character]);
+      }
+      await delay(typingDelay());
+    }
+    if (pasteAt < characters.length) {
+      const buffer = `geckit-${randomUUID2()}`;
+      try {
+        await ready?.();
+        await tmux(["load-buffer", "-b", buffer, "-"], characters.slice(pasteAt).join(""));
+        await ready?.();
+        await tmux(["paste-buffer", "-p", "-d", "-b", buffer, "-t", name]);
+        await delay(100);
+      } finally {
+        await tmux(["delete-buffer", "-b", buffer]).catch(() => void 0);
+      }
+    }
+    await ready?.();
+    if (submit) await tmux(["send-keys", "-t", name, "Enter"]);
+  };
+  const close = async () => {
+    if (ended2) return;
+    tasks.unconfirmed();
+    resolveQuestion();
+    ended2 = true;
+    running = false;
+    clearInterval(poll);
+    await starting?.catch(() => void 0);
+    await tmux(["kill-session", "-t", name]).catch(() => void 0);
+    await reading;
+    await clearImages();
+    log("info", "session.closed", { session: options.id });
+    left();
+  };
+  return {
+    async inject(text2, images = [], before = []) {
+      if (ended2 || !running || !turn || stopping) throw new Error("Claude Code is no longer working. Your message is still queued.");
+      if (submitting || answering || pending !== void 0) throw new Error("Answer Claude Code's question before sending this message.");
+      submitting = true;
+      let typed2 = false;
+      const ready = async () => {
+        if (ended2 || stopping || !turn || !await alive()) throw new Error("Claude Code is no longer working. Your message is still queued.");
+        const screen = terminalScreen(await tmux(["capture-pane", "-p", "-t", name]));
+        if (screen.kind !== "working") throw new Error(screen.kind === "question" ? "Answer Claude Code's question before sending this message." : "Claude Code is not ready to receive this message. Your message is still queued.");
+      };
+      try {
+        await ready();
+        const paths = await imagesIn(images);
+        await ready();
+        const prompt = [...before, text2, ...paths.map((path) => `Image attachment: ${path}`)].join("\n\n");
+        typed2 = true;
+        await keys(prompt, ready, true, 0);
+        sent("inject");
+        idle = 0;
+      } catch (error) {
+        if (typed2 && !ended2) {
+          const screen = terminalScreen(await tmux(["capture-pane", "-p", "-t", name]).catch(() => ""));
+          if (screen.kind === "working" || screen.kind === "idle") await tmux(["send-keys", "-t", name, "C-u"]).catch(() => void 0);
+        }
+        throw error;
+      } finally {
+        submitting = false;
+      }
+    },
+    send(text2, images = [], before = []) {
+      if (ended2) return;
+      submitting = true;
+      turn = true;
+      emit([], [], [{ kind: "begun" }]);
+      stopping = false;
+      activity = false;
+      failure = "";
+      blocked = false;
+      state.hookBlocked = void 0;
+      idle = 0;
+      const sending = imagesIn(images).then(async (paths) => {
+        const prompt = [...before, text2, ...paths.map((path) => `Image attachment: ${path}`)].join("\n\n");
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            if (!running && starting === void 0) starting = start();
+            await starting;
+            await waitForPrompt();
+            previousBlock = terminalScreen(await tmux(["capture-pane", "-p", "-t", name])).blocked;
+            break;
+          } catch (error) {
+            if (attempt !== 0 || ended2 || stopping || !running || await alive()) throw error;
+            clearInterval(poll);
+            await reading;
+            if (ended2 || stopping) throw error;
+            running = false;
+            trustHandled = false;
+            await tmux(["kill-session", "-t", name]).catch(() => void 0);
+            log("warn", "session.start.recovering", { session: options.id, reason: "pane-exited" });
+            starting = start(true);
+          }
+        }
+        emit([], [], [{ kind: "doing", what: "sending to Claude Code" }]);
+        await keys(prompt, () => {
+          if (ended2 || stopping) throw new Error("Claude Code session ended before input was sent.");
+        });
+        sent("send");
+        emit([], [], [{ kind: "doing", what: "waiting for Claude Code" }]);
+      });
+      void sending.finally(() => {
+        submitting = false;
+      }).catch((error) => {
+        emit([], [], [{ kind: "ended", how: stopping ? "stopped" : "failed", ...stopping ? {} : { text: error.message } }]);
+        void close();
+      });
+    },
+    answer(id, answer) {
+      if (pending?.id !== id || answering || ended2) return;
+      answering = true;
+      const current = pending;
+      void (async () => {
+        const screen = terminalScreen(await tmux(["capture-pane", "-p", "-t", name]));
+        if (screen.kind !== "question" || screen.signature !== current.signature) {
+          resolveQuestion();
+          if (screen.kind === "question") ask(screen);
+          return;
+        }
+        let index = screen.options.findIndex((option) => option.label === answer);
+        let typed2;
+        if (index === -1) {
+          index = screen.options.findIndex((option) => option.input || /^(?:Type something|Other\b)/i.test(option.label));
+          typed2 = answer;
+        }
+        if (index === -1) {
+          pending = void 0;
+          ask(screen);
+          return;
+        }
+        const key = screen.options[index].key;
+        if (key !== void 0) {
+          const distance2 = key === "Escape" ? 0 : index - screen.focus;
+          if (distance2 !== 0) {
+            await tmux(["send-keys", "-t", name, ...Array.from({ length: Math.abs(distance2) }, () => distance2 < 0 ? "Up" : "Down")]);
+            await delay(100);
+          }
+          if (ended2 || stopping) return;
+          await tmux(["send-keys", "-t", name, key]);
+          await delay(100);
+          resolveQuestion();
+          idle = 0;
+          return;
+        }
+        const distance = index - screen.focus;
+        if (distance !== 0) await tmux(["send-keys", "-t", name, ...Array.from({ length: Math.abs(distance) }, () => distance < 0 ? "Up" : "Down")]);
+        if (distance !== 0) await delay(100);
+        if (typed2 !== void 0) {
+          await tmux(["send-keys", "-t", name, "C-u"]);
+          await keys(string9(typed2), void 0, !screen.multiple);
+          if (screen.multiple) {
+            await tmux(["send-keys", "-t", name, "Down"]);
+            await delay(100);
+            await tmux(["send-keys", "-t", name, "Enter"]);
+          }
+        } else if (!screen.options[index].input && !/^(?:Type something|Other\b)/i.test(screen.options[index].label)) {
+          await tmux(["send-keys", "-t", name, "Enter"]);
+        }
+        pending = void 0;
+        idle = 0;
+      })().catch((error) => {
+        emit([], [], [{ kind: "ended", how: "failed", text: error.message }]);
+        void close();
+      }).finally(() => {
+        answering = false;
+      });
+    },
+    stop() {
+      if (ended2) return;
+      stopping = true;
+      resolveQuestion();
+      void tmux(["send-keys", "-t", name, "C-c"]).catch(() => void 0);
+    },
+    end: close
+  };
+}
+var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+var HOUR = 36e5;
+var PERIODS = { fiveHour: 5 * HOUR, sevenDay: 7 * 24 * HOUR };
+function resetTime(line, now) {
+  const match = /Resets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)/i.exec(line);
+  if (match === null) return void 0;
+  const [, month, day, hour, minute, half] = match;
+  const today = new Date(now);
+  const at2 = new Date(today.getFullYear(), month === void 0 ? today.getMonth() : MONTHS.indexOf(month.toLowerCase()), month === void 0 ? today.getDate() : Number(day), Number(hour) % 12 + (half.toLowerCase() === "pm" ? 12 : 0), Number(minute ?? 0));
+  if (month === void 0 && at2.getTime() <= now) at2.setDate(at2.getDate() + 1);
+  if (month !== void 0 && at2.getTime() < now - 24 * HOUR) at2.setFullYear(at2.getFullYear() + 1);
+  return at2.getTime();
+}
+function usageScreen(text2, now = Date.now()) {
+  const lines = plain2(text2).split("\n").map((line) => line.trim());
+  const window = (title) => {
+    const at2 = lines.indexOf(title);
+    if (at2 === -1) return void 0;
+    const near = lines.slice(at2 + 1, at2 + 4);
+    const used = near.map((line) => /(\d+(?:\.\d+)?)% used/.exec(line)).find((found) => found !== null);
+    const resetsAt = near.map((line) => resetTime(line, now)).find((found) => found !== void 0);
+    return used === void 0 || resetsAt === void 0 ? void 0 : { part: Number(used[1]) / 100, resetsAt };
+  };
+  const fiveHour = window("Current session");
+  const sevenDay = window("Current week (all models)");
+  if (fiveHour === void 0 && sevenDay === void 0) return void 0;
+  return { ...fiveHour === void 0 ? {} : { fiveHour }, ...sevenDay === void 0 ? {} : { sevenDay } };
+}
+function planNow(plan2, now) {
+  const shown2 = {};
+  for (const [key, window] of Object.entries(plan2)) {
+    let resetsAt = window.resetsAt;
+    while (resetsAt <= now) resetsAt += PERIODS[key];
+    shown2[key] = resetsAt === window.resetsAt ? window : { part: 0, resetsAt };
+  }
+  return shown2;
+}
+function usageReader(runtime, { name = "geckit-claude-usage", folder = join7(tmpdir(), "geckit-claude-usage"), every = () => (15 + Math.random() * 15) * 6e4, log = () => {
+} } = {}) {
+  const { claudeCommand: claudeCommand2, OFF_PLAN: OFF_PLAN2, planOnly: planOnly2 } = runtime;
+  const environment = () => Object.fromEntries(Object.entries(planOnly2()).filter(([key]) => !key.startsWith("GECKIT_")));
+  const program = runtime.tmux ?? findTmux;
+  const tmux = (args) => program().then(({ file, server }) => new Promise((resolve2, reject) => {
+    execFile4(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
+      if (error !== null) reject(new Error(stderr.trim() || error.message));
+      else resolve2(stdout.trim());
+    });
+  }));
+  const screen = () => tmux(["capture-pane", "-p", "-J", "-t", name]);
+  let plan2;
+  let next = 0;
+  let reading;
+  let messages = 0;
+  let checked = -1;
+  let checks = 0;
+  const read2 = async (checkId) => {
+    if (await tmux(["has-session", "-t", name]).then(() => true, () => false)) await tmux(["send-keys", "-t", name, "Escape"]);
+    else {
+      await mkdir2(folder, { recursive: true });
+      const env = environment();
+      const omitted = [...OFF_PLAN2, ...Object.keys(planOnly2()).filter((key) => key.startsWith("GECKIT_"))];
+      const launch = ["exec", "env", ...omitted.flatMap((key) => ["-u", key]), `PATH=${env.PATH ?? ""}`, ...env.CLAUDE_CONFIG_DIR === void 0 ? [] : [`CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`], claudeCommand2(env)].map(quote).join(" ");
+      await tmux(["new-session", "-d", "-s", name, "-x", "140", "-y", "150", "-c", folder, launch]);
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt === 300) throw new Error("Claude Code did not become ready for /usage.");
+      const shown2 = terminalScreen(await screen());
+      if (shown2.trust && shown2.trustFocus === 0) await tmux(["send-keys", "-t", name, "Down"]);
+      else if (shown2.trust && shown2.trustFocus === 1) await tmux(["send-keys", "-t", name, "Enter"]);
+      else if (shown2.kind === "idle") break;
+      await delay(shown2.trust ? 700 : 100);
+    }
+    await tmux(["send-keys", "-l", "-t", name, "/usage"]);
+    await delay(500);
+    await tmux(["send-keys", "-t", name, "Enter"]);
+    log("info", "usage.command.sent", { checkId, command: "/usage" });
+    try {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        await delay(100);
+        if (!/% used/.test(await screen())) continue;
+        await delay(1e3);
+        return usageScreen(await screen());
+      }
+      return void 0;
+    } finally {
+      await tmux(["send-keys", "-t", name, "Escape"]).catch(() => void 0);
+    }
+  };
+  return {
+    async plan() {
+      const now = Date.now();
+      const messagesSinceCheck = messages - Math.max(0, checked);
+      const reason = reading !== void 0 ? "in-flight" : messages === checked ? "no-new-messages" : now < next ? "cooldown" : void 0;
+      if (reason !== void 0) log("debug", "usage.check.skipped", { reason, messagesSinceCheck, nextCheckAt: next });
+      else {
+        const checkId = ++checks;
+        const began = now;
+        checked = messages;
+        log("info", "usage.check.started", { checkId, messagesSinceCheck });
+        let outcome = "unreadable";
+        reading = read2(checkId).then((found) => {
+          if (found !== void 0) {
+            plan2 = found;
+            outcome = "completed";
+          }
+        }, (error) => {
+          outcome = "failed";
+          log("warn", "usage.check.error", { checkId, errorKind: error?.name ?? "Error" });
+        }).finally(() => {
+          next = Date.now() + every();
+          log(outcome === "completed" ? "info" : "warn", outcome === "completed" ? "usage.check.completed" : "usage.check.failed", { checkId, outcome, durationMs: Date.now() - began, nextCheckAt: next });
+          reading = void 0;
+        });
+      }
+      await reading;
+      return plan2 === void 0 ? void 0 : planNow(plan2, Date.now());
+    },
+    sent(delivery = "send") {
+      messages += 1;
+      log("info", "message.sent", { delivery, messagesSinceCheck: messages - Math.max(0, checked) });
+    },
+    heard(said) {
+      plan2 = { ...plan2, ...said };
+    },
+    dispose: () => tmux(["kill-session", "-t", name]).catch(() => void 0)
+  };
+}
+async function create(context = {}) {
+  const log = (level, event, fields) => {
+    try {
+      context.log?.write(level, event, fields);
+    } catch {
+    }
+  };
+  log("info", "provider.created");
+  const refresh = async () => {
+    const found = await connection();
+    setQwenEnv(found.apiKey === void 0 ? void 0 : qwenEnv(found));
+    return found;
+  };
+  await refresh().catch(() => void 0);
+  if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
+  const discovery = backgroundDiscovery(planOnly());
+  let browser;
+  let settingsWritten = false;
+  const runtime = { ...claude_runtime_exports, launchSettings: async (_options, env) => {
+    const found = await refresh();
+    if (found.apiKey === void 0) throw new Error(KEY_MISSING);
+    const path = await writeSettings(found, join7(env.CLAUDE_CONFIG_DIR ?? join7(homedir7(), ".claude"), "GECKIT.md"));
+    settingsWritten = true;
+    return path;
+  } };
+  return {
+    id: FAMILY,
+    family: FAMILY,
+    name: "Claude Qwen (tmux)",
+    shortName: "Qwen",
+    icon: "terminal",
+    browser: "claude",
+    loginCommand: 'security add-generic-password -U -s qwen-token-plan -a "$USER" -w',
+    planName: "",
+    localOnly: true,
+    available: true,
+    subscriptionOnly: false,
+    images: true,
+    remoteControl: false,
+    nativeGoals: false,
+    idleMs: 36e5,
+    waitForExit: true,
+    instructions: "own",
+    setInstructions: async (_enabled, _names, given) => {
+      browser = given;
+    },
+    account: async () => {
+      const found = await refresh();
+      const program = await claudeProgram().catch(() => void 0);
+      return { here: program !== void 0, signedIn: found.apiKey !== void 0, ...found.apiKey === void 0 ? {} : { key: true }, provider: FAMILY };
+    },
+    program: () => claudeProgram(),
+    models: async () => qwenModels(await refresh()),
+    limits: async (models) => {
+      const found = await refresh();
+      return { windows: new Map(models.map((model) => [model, found.contextTokens])) };
+    },
+    list: async (roots, include) => {
+      const rows = [];
+      const paths = /* @__PURE__ */ new Set();
+      for (const root of roots) {
+        for (const { below, ...row } of await listClaude(root, include).catch(() => [])) {
+          const folder = below ?? root;
+          const path = await claudeFile(folder, row.id);
+          if (path !== void 0) paths.add(path);
+          const tasks = include === void 0 && path !== void 0 ? await discovery.read(folder, row.id, path).catch(() => []) : [];
+          rows.push({ ...row, id: mirror(row.id), root: folder, ...below === void 0 ? {} : { project: root }, ...tasks.length === 0 ? {} : { tasks } });
+        }
+      }
+      discovery.retain(paths);
+      return rows;
+    },
+    listBackgroundTasks: async (rows) => (await Promise.all(rows.map(async ({ root, id }) => {
+      const thread = native(id);
+      const path = await claudeFile(root, thread);
+      if (path === void 0) return { id, tasks: [] };
+      try {
+        return { id, tasks: await discovery.read(root, thread, path) };
+      } catch {
+        return void 0;
+      }
+    }))).filter((row) => row !== void 0),
+    search: async (roots, asked) => (await searchClaude(roots, asked)).map((row) => ({ ...row, id: mirror(row.id) })),
+    hidden: async (from, to, include) => (await everyClaude(from, to, (id) => include(mirror(id)))).map((row) => ({ ...row, id: mirror(row.id) })),
+    create: async () => mirror(randomUUID2()),
+    fork: async (root, id, at2) => {
+      const thread = native(id);
+      const point = await forkPoint(root, thread, at2).catch(() => void 0);
+      const items = (await readClaudeSession(root, thread).catch(() => void 0))?.items ?? [];
+      const upTo = items.findLastIndex((item) => "at" in item && item.at !== void 0 && item.at <= at2);
+      return { id: mirror(randomUUID2()), fork: { from: mirror(thread), ...point === void 0 ? {} : { at: point } }, begun: false, items: items.slice(0, upTo + 1) };
+    },
+    has: async (root, id) => await claudeFile(root, native(id)) !== void 0,
+    recent: (root, id, count) => readRecentClaudeSession(root, native(id), count),
+    read: (root, id) => readClaudeSession(root, native(id)),
+    links: (root, id) => readLinks(root, native(id)),
+    goal: (root, id) => readGoal(root, native(id)),
+    setGoal: async () => void 0,
+    clearGoal: async () => void 0,
+    rename: async () => {
+    },
+    remote: async () => {
+      throw new Error("Claude Qwen (tmux) does not support remote control.");
+    },
+    mcp: (root, change) => readMcp(root, change),
+    browsers: async (root, pick) => root === void 0 ? void 0 : readBrowsers(root, pick),
+    correct: async () => ({ ok: false, error: "Claude Qwen correction is not available." }),
+    delete: (root, id) => deleteClaude(root, native(id)),
+    dispose: () => {
+      log("info", "provider.disposed");
+      setQwenEnv(void 0);
+      if (settingsWritten) void removeSettings();
+    },
+    hold: (options, hear, left) => holdTmux(runtime, { ...options, id: native(options.id), ...options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }, ...browser === void 0 ? {} : { browser } }, (heard) => {
+      hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });
+    }, left, () => {
+    }, log)
+  };
+}
+export {
+  create,
+  holdTmux,
+  locateTmux,
+  planNow,
+  questionText,
+  terminalArgs,
+  terminalScreen,
+  usageReader,
+  usageScreen
+};

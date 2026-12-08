@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "entry": "index.mjs",
+  "provider": {
+    "id": "plugin:claude-qwen",
+    "family": "plugin:claude-qwen",
+    "name": "Claude Qwen (tmux)",
+    "shortName": "Qwen",
+    "icon": "terminal",
+    "browser": "claude",
+    "loginCommand": "security add-generic-password -U -s qwen-token-plan -a \"$USER\" -w",
+    "planName": "",
+    "localOnly": true,
+    "source": "https://github.com/lnetrebskii/geckit-claude-qwen",
+    "instructions": "own"
+  }
+}
