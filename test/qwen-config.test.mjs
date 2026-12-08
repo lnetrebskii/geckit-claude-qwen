@@ -9,7 +9,7 @@ import { create } from '../index.mjs'
 const sandbox = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-config-test-'))
   const saved = {}
-  for (const key of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'QWEN_API_KEY', 'QWEN_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'CQ_MODEL', 'CQ_SMALL_MODEL', 'CQ_CONTEXT']) {
+  for (const key of ['XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'QWEN_API_KEY', 'QWEN_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'CQ_MODEL', 'CQ_SMALL_MODEL', 'CQ_CONTEXT', 'GECKIT_QWEN_NO_QUOTA', 'GECKIT_QWEN_BL_COMMAND']) {
     saved[key] = process.env[key]
     delete process.env[key]
   }
@@ -109,6 +109,7 @@ test('settings carry the connection privately and are removed on dispose', async
 test('the provider namespaces sessions and reports the Qwen catalog', async () => {
   const box = await sandbox()
   process.env.QWEN_API_KEY = 'test-key'
+  process.env.GECKIT_QWEN_NO_QUOTA = '1'
   process.env.CLAUDE_CONFIG_DIR = join(box.dir, 'claude')
   try {
     const provider = await create()

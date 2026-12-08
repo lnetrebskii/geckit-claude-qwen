@@ -66,6 +66,11 @@ async function connection() {
     smallModel: string(file.smallModel) || string(env.CQ_SMALL_MODEL) || DEFAULTS.smallModel,
     contextTokens: positive(file.contextTokens, positive(Number(env.CQ_CONTEXT), DEFAULTS.contextTokens)),
     models,
+    // Optional Token Plan quota reading through the Bailian CLI (see qwen-quota.mjs).
+    ...string(file.blCommand) === "" ? {} : { blCommand: string(file.blCommand) },
+    ...file.noQuota === true ? { noQuota: true } : {},
+    ...string(file.consoleSite) === "" ? {} : { consoleSite: string(file.consoleSite) },
+    ...string(file.consoleRegion) === "" ? {} : { consoleRegion: string(file.consoleRegion) },
   };
 }
 

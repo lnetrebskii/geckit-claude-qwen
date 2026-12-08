@@ -71,10 +71,28 @@ The catalog reported to GeckIt and written into `modelPicker`:
 
 Context capacity is reported as the configured `CLAUDE_CODE_MAX_CONTEXT_TOKENS` cap (default 256000) — the window Claude actually works with. No prices are claimed. A `models` array in the config file replaces the catalog.
 
+## Token Plan quotas (optional)
+
+The token-plan API key cannot query the plan's quota: Aliyun exposes usage only through console authentication, and the model endpoint itself reports no plan windows. So the plugin can read the real quotas — the 5-hour, weekly or monthly windows your plan actually meters, with their reset times — through the official [Bailian CLI](https://github.com/modelstudioai/cli) (`bl`), which you install and log in once. The plugin reuses that login and never sees or stores those credentials.
+
+One-time setup in a terminal:
+
+```sh
+npm install -g bailian-cli
+bl auth login --oauth --console-site international   # ap-southeast-1 endpoint; use domestic for cn-* regions
+bl usage token-plan --output json                    # verify: prints per*Percentage / per*ResetTime fields
+```
+
+With `bl` installed and logged in, GeckIt's usage display gains the plan's quota windows next to the context sizes. The plugin finds `bl` on the PATH GeckIt gives it, in the usual bin directories and in fnm/nvm global bins, or at an explicit path: `"blCommand": "/abs/path/to/bl"` in the config file, or `GECKIT_QWEN_BL_COMMAND` in the environment. The console site and region are derived from `baseUrl` (`token-plan.<region>.maas.aliyuncs.com`); `"consoleSite"` and `"consoleRegion"` in the config file override them.
+
+Checks are gated like the upstream usage reader: one initial check, then a new check only after a message was sent and a randomized 15–30 minute cooldown passed. A failed check keeps the last successful measurement. Without `bl`, or logged out, limits stay context-only and the usage display says how to enable quotas — nothing breaks and no number is made up. To turn quota reading off entirely: `"noQuota": true` in the config file, or `GECKIT_QWEN_NO_QUOTA=1`.
+
+`bl` is spawned with GeckIt's own `GECKIT_*` variables stripped from its environment; the log carries event names, window counts and error codes only — no credentials, no quota payloads.
+
 ## Differences from geckit-claude-tmux
 
 - **Account**: an API key, not a Claude subscription. `subscriptionOnly` is off; there is no `claude auth login`.
-- **Limits**: no `/usage` tmux session and no five-hour/weekly plan windows — the endpoint does not report them. `limits` reports context sizes only. API errors, including rate limits, end the turn as `failed` with the error text, as in upstream; `rate_limit_event` lines in the transcript are still parsed by the shared runtime.
+- **Limits**: context sizes always, plus the real Token Plan quota windows when the optional Bailian CLI integration is set up (above). No `/usage` tmux session — under a Qwen key it would show Claude's stale subscription cache, not the token plan. API errors, including rate limits, end the turn as `failed` with the error text, as in upstream; `rate_limit_event` lines in the transcript are still parsed by the shared runtime.
 - **Sessions**: GeckIt IDs are namespaced `plugin:claude-qwen:<uuid>`; the native Claude session ID is the part after the prefix.
 - **Models**: a static catalog instead of asking the CLI, which would answer with Anthropic's built-in list.
 
@@ -96,4 +114,4 @@ Behavior and verification details of the shared driver: [passive terminal UX](do
 
 ## Provenance
 
-Forked from [geckit-claude-tmux](https://github.com/anetrebskii/geckit-claude-tmux); see `UPSTREAM.md` and `LICENSE` (FSL-1.1-MIT, inherited). `src/claude-runtime.mjs` is the plugin-owned copy of GeckIt's Claude code with a small Qwen environment overlay; `src/qwen-config.mjs` is the fork's connection module; `src/provider.mjs` is the adapter; `index.mjs` is the built entry GeckIt installs, rebuilt with `npm ci && npm run build` and committed.
+Forked from [geckit-claude-tmux](https://github.com/anetrebskii/geckit-claude-tmux); see `UPSTREAM.md` and `LICENSE` (FSL-1.1-MIT, inherited). `src/claude-runtime.mjs` is the plugin-owned copy of GeckIt's Claude code with a small Qwen environment overlay; `src/qwen-config.mjs` is the fork's connection module; `src/qwen-quota.mjs` is the optional Bailian CLI quota reader; `src/provider.mjs` is the adapter; `index.mjs` is the built entry GeckIt installs, rebuilt with `npm ci && npm run build` and committed.

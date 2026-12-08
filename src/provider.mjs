@@ -11,6 +11,7 @@ import { backgroundTasks } from "./background-tasks.mjs";
 import { backgroundDiscovery } from "./background-discovery.mjs";
 import { findTmux, locateTmux } from "./tmux-binary.mjs";
 import { KEY_MISSING, connection as qwenConnection, qwenEnv, qwenModels, removeSettings, writeSettings } from "./qwen-config.mjs";
+import { quotaReader } from "./qwen-quota.mjs";
 const FAMILY = "plugin:claude-qwen";
 const mirror = (id) => id.startsWith(`${FAMILY}:`) ? id : `${FAMILY}:${id}`;
 const native = (id) => id.startsWith(`${FAMILY}:`) ? id.slice(FAMILY.length + 1) : id;
@@ -703,6 +704,10 @@ async function create(context = {}) {
   await refresh().catch(() => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(claude.planOnly());
+  // Token Plan quotas come from the official Bailian CLI when it is installed and logged in;
+  // without it limits stay context-only. Gated like the upstream usage reader: an initial
+  // check, then after a sent message and a randomized 15-30 min cooldown.
+  const quota = quotaReader({ connection: qwenConnection, log });
   let browser;
   let settingsWritten = false;
   const runtime = { ...claude, launchSettings: async (_options, env) => {
@@ -727,7 +732,7 @@ async function create(context = {}) {
     models: async () => qwenModels(await refresh()),
     limits: async (models) => {
       const found = await refresh();
-      return { windows: new Map(models.map((model) => [model, found.contextTokens])) };
+      return { windows: new Map(models.map((model) => [model, found.contextTokens])), ...await quota.plan() };
     },
     list: async (roots, include) => {
       const rows = [];
@@ -780,7 +785,7 @@ async function create(context = {}) {
     dispose: () => { log("info", "provider.disposed"); claude.setQwenEnv(void 0); if (settingsWritten) void removeSettings(); },
     hold: (options, hear, left) => holdTmux(runtime, { ...options, id: native(options.id), ...(options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }), ...(browser === void 0 ? {} : { browser }) }, (heard) => {
       hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });
-    }, left, () => {}, log)
+    }, left, () => quota.sent(), log)
   };
 }
 export { create, holdTmux, locateTmux, planNow, questionText, terminalArgs, terminalScreen, usageReader, usageScreen };

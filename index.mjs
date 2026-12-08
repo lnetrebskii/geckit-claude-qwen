@@ -5,13 +5,13 @@ var __export = (target, all) => {
 };
 
 // src/provider.mjs
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createInterface as createInterface4 } from "node:readline";
 import { mkdir as mkdir2, mkdtemp, open as open5, rm as rm3, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
-import { homedir as homedir7, tmpdir } from "node:os";
-import { join as join7 } from "node:path";
+import { homedir as homedir8, tmpdir } from "node:os";
+import { join as join8 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 // src/claude-runtime.mjs
@@ -2131,7 +2131,12 @@ async function connection() {
     model: string8(file.model) || string8(env.CQ_MODEL) || DEFAULTS.model,
     smallModel: string8(file.smallModel) || string8(env.CQ_SMALL_MODEL) || DEFAULTS.smallModel,
     contextTokens: positive(file.contextTokens, positive(Number(env.CQ_CONTEXT), DEFAULTS.contextTokens)),
-    models
+    models,
+    // Optional Token Plan quota reading through the Bailian CLI (see qwen-quota.mjs).
+    ...string8(file.blCommand) === "" ? {} : { blCommand: string8(file.blCommand) },
+    ...file.noQuota === true ? { noQuota: true } : {},
+    ...string8(file.consoleSite) === "" ? {} : { consoleSite: string8(file.consoleSite) },
+    ...string8(file.consoleRegion) === "" ? {} : { consoleRegion: string8(file.consoleRegion) }
   };
 }
 function qwenEnv(found) {
@@ -2172,13 +2177,147 @@ async function writeSettings(found, geckitMd) {
 var removeSettings = () => rm2(join6(cacheDir(), "settings.json"), { force: true }).catch(() => void 0);
 var KEY_MISSING = 'Qwen API key is not configured. Put {"apiKey":"..."} into ~/.config/geckit-claude-qwen/config.json, or start GeckIt with QWEN_API_KEY set, or on macOS run: security add-generic-password -U -s qwen-token-plan -a "$USER" -w';
 
+// src/qwen-quota.mjs
+import { execFile as execFile4 } from "node:child_process";
+import { existsSync as existsSync2 } from "node:fs";
+import { readdir as readdir3 } from "node:fs/promises";
+import { homedir as homedir7 } from "node:os";
+import { delimiter as delimiter3, join as join7 } from "node:path";
+var WINDOW_FIELD = /^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$/;
+var UNIT_HOURS = { Hour: 1, Day: 24, Week: 24 * 7, Month: 24 * 30 };
+var KNOWN2 = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", join7(homedir7(), ".local", "bin"), join7(homedir7(), ".npm-global", "bin")];
+var string9 = (value) => typeof value === "string" ? value : "";
+var object5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+async function findBl(config) {
+  const explicit = string9(config.blCommand) || string9(process.env.GECKIT_QWEN_BL_COMMAND);
+  if (explicit !== "") return existsSync2(explicit) ? explicit : void 0;
+  const dirs = [...(process.env.PATH ?? "").split(delimiter3), ...KNOWN2];
+  for (const base2 of [join7(homedir7(), ".local", "share", "fnm", "node-versions"), join7(homedir7(), ".nvm", "versions", "node")]) {
+    for (const version of await readdir3(base2).catch(() => [])) dirs.push(join7(base2, version, "installation", "bin"), join7(base2, version, "bin"));
+  }
+  const seen = /* @__PURE__ */ new Set();
+  for (const dir of dirs) {
+    if (dir === "" || seen.has(dir)) continue;
+    seen.add(dir);
+    const file = join7(dir, "bl");
+    if (existsSync2(file)) return file;
+  }
+  return void 0;
+}
+function consoleOf(config) {
+  const region = string9(config.consoleRegion) || /token-plan\.([a-z0-9-]+)\.maas\.aliyuncs\.com/.exec(string9(config.baseUrl))?.[1] || "ap-southeast-1";
+  const site = string9(config.consoleSite) || (region.startsWith("cn-") ? "domestic" : "international");
+  return { region, site };
+}
+function quotasOf(answer) {
+  const said = object5(answer);
+  if (said["hasQuotaData"] !== true) return [];
+  const windows = /* @__PURE__ */ new Map();
+  for (const [field, value] of Object.entries(said)) {
+    const match = WINDOW_FIELD.exec(field);
+    if (match === null || typeof value !== "number" || !Number.isFinite(value)) continue;
+    const [, count, unit, kind] = match;
+    const key = `per${count}${unit}`;
+    const window = windows.get(key) ?? { key, count: Number(count), unit };
+    if (kind === "Percentage") window.percentage = value;
+    else window.resetTime = value;
+    windows.set(key, window);
+  }
+  return [...windows.values()].filter((window) => window.percentage !== void 0).sort((one, other) => one.count * UNIT_HOURS[one.unit] - other.count * UNIT_HOURS[other.unit]).map((window) => ({
+    id: window.key,
+    name: window.count === 1 && window.unit === "Month" ? "Monthly quota" : `${window.count}-${window.unit.toLowerCase()} quota`,
+    part: Math.min(1, Math.max(0, window.percentage / 100)),
+    ...window.resetTime === void 0 ? {} : { resetsAt: window.resetTime }
+  }));
+}
+var runBl = (file, args, env) => new Promise((done) => {
+  execFile4(file, args, { timeout: 3e4, env, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    if (error !== null) {
+      done({ error: typeof error.code === "number" ? `exit-${error.code}` : error.code ?? "error" });
+      return;
+    }
+    try {
+      done({ answer: JSON.parse(stdout) });
+    } catch {
+      done({ error: "bad-json" });
+    }
+  });
+});
+function quotaReader({ connection: connection2, log = () => {
+}, now = Date.now, every = () => (15 + Math.random() * 15) * 6e4, run = runBl } = {}) {
+  let quotas;
+  let reason;
+  let next = 0;
+  let reading;
+  let messages = 0;
+  let checked = -1;
+  let checks = 0;
+  const read2 = async (checkId) => {
+    const config = await connection2();
+    if (config.noQuota === true || process.env.GECKIT_QWEN_NO_QUOTA === "1") {
+      reason = "disabled";
+      return;
+    }
+    const file = await findBl(config);
+    if (file === void 0) {
+      reason = "bl-not-found";
+      log("debug", "quota.bl.missing", { checkId });
+      return;
+    }
+    const { region, site } = consoleOf(config);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GECKIT_")));
+    log("info", "quota.command.sent", { checkId, command: "usage token-plan", region, site });
+    const { answer, error } = await run(file, ["usage", "token-plan", "--output", "json", "--console-site", site, "--console-region", region, "--biz-from", "geckit-claude-qwen", "--timeout", "25"], env);
+    if (error !== void 0) {
+      reason = "bl-error";
+      log("warn", "quota.bl.failed", { checkId, errorKind: error });
+      return;
+    }
+    quotas = quotasOf(answer);
+    reason = void 0;
+  };
+  return {
+    async plan() {
+      const at2 = now();
+      const messagesSinceCheck = messages - Math.max(0, checked);
+      const skip = reading !== void 0 ? "in-flight" : messages === checked ? "no-new-messages" : at2 < next ? "cooldown" : void 0;
+      if (skip !== void 0) log("debug", "quota.check.skipped", { reason: skip, messagesSinceCheck, nextCheckAt: next });
+      else {
+        const checkId = ++checks;
+        const began = at2;
+        checked = messages;
+        log("info", "quota.check.started", { checkId, messagesSinceCheck });
+        reading = read2(checkId).then(() => {
+          log("info", "quota.check.completed", { checkId, quotaCount: quotas?.length ?? 0, durationMs: now() - began, nextCheckAt: next });
+        }, (error) => {
+          reason = "bl-error";
+          log("warn", "quota.check.failed", { checkId, errorKind: error?.name ?? "Error", durationMs: now() - began });
+        }).finally(() => {
+          next = now() + every();
+          reading = void 0;
+        });
+      }
+      await reading;
+      return {
+        ...quotas === void 0 || quotas.length === 0 ? {} : { quotas },
+        ...quotas !== void 0 && quotas.length > 0 || reason === void 0 || reason === "disabled" ? {} : {
+          unavailableReason: reason === "bl-not-found" ? "Token Plan quotas need the Bailian CLI: npm install -g bailian-cli, then bl auth login --oauth (see the plugin README)." : "Bailian CLI could not read the Token Plan quota; the console login may be expired: bl auth login --oauth."
+        }
+      };
+    },
+    sent() {
+      messages += 1;
+    }
+  };
+}
+
 // src/provider.mjs
 var FAMILY = "plugin:claude-qwen";
 var mirror = (id) => id.startsWith(`${FAMILY}:`) ? id : `${FAMILY}:${id}`;
 var native = (id) => id.startsWith(`${FAMILY}:`) ? id.slice(FAMILY.length + 1) : id;
 var typingDelay = () => 15 + Math.floor(Math.random() * 31);
-var object5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-var string9 = (value) => typeof value === "string" ? value : "";
+var object6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var string10 = (value) => typeof value === "string" ? value : "";
 var quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 var terminalArgs = (options, settings) => [
   "--permission-mode",
@@ -2264,12 +2403,12 @@ var bare = (label) => label.replace(/^\[[ ✓✔xX]\]\s+/, "").trim();
 function questionText(screen, asked) {
   const shown2 = new Set(screen.options.map((option) => bare(option.label)));
   for (const raw of asked?.questions ?? []) {
-    const one = object5(raw);
-    const options = Array.isArray(one.options) ? one.options.map(object5) : [];
-    const labels = options.map((option) => string9(option.label)).filter(Boolean);
-    if (string9(one.question) === "" || labels.length === 0 || !labels.every((label) => shown2.has(label))) continue;
-    const described = options.filter((option) => string9(option.description) !== "").map((option) => `\u2022 ${string9(option.label)}: ${string9(option.description)}`);
-    return [string9(one.header), string9(one.question), ...described.length > 0 ? ["", ...described] : []].filter((line, at2) => at2 > 0 || line !== "").join("\n");
+    const one = object6(raw);
+    const options = Array.isArray(one.options) ? one.options.map(object6) : [];
+    const labels = options.map((option) => string10(option.label)).filter(Boolean);
+    if (string10(one.question) === "" || labels.length === 0 || !labels.every((label) => shown2.has(label))) continue;
+    const described = options.filter((option) => string10(option.description) !== "").map((option) => `\u2022 ${string10(option.label)}: ${string10(option.description)}`);
+    return [string10(one.header), string10(one.question), ...described.length > 0 ? ["", ...described] : []].filter((line, at2) => at2 > 0 || line !== "").join("\n");
   }
   return screen.title;
 }
@@ -2280,7 +2419,7 @@ function holdTmux(runtime, options, hear, left, sent = () => {
   const environment = () => Object.fromEntries(Object.entries(planOnly2()).filter(([key]) => !key.startsWith("GECKIT_") && !OFF_PLAN2.includes(key)));
   const program = runtime.tmux ?? findTmux;
   const tmux = (args, input) => program().then(({ file, server }) => new Promise((resolve2, reject) => {
-    const child = execFile4(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
+    const child = execFile5(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
       if (error !== null) reject(new Error(stderr.trim() || error.message));
       else resolve2(stdout.trim());
     });
@@ -2358,10 +2497,10 @@ function holdTmux(runtime, options, hear, left, sent = () => {
       if (entry["isSidechain"] === true) continue;
       if (entry["type"] === "system" && entry["subtype"] === "local_command" && entry["commandRun"] !== void 0) activity = true;
       if (entry["isMeta"] === true) continue;
-      const type = string9(entry["type"]);
-      for (const raw of Array.isArray(object5(entry["message"])["content"]) ? entry["message"]["content"] : []) {
-        const block = object5(raw);
-        if (type === "assistant" && block["type"] === "tool_use" && block["name"] === "AskUserQuestion") asked = { id: string9(block["id"]), questions: Array.isArray(object5(block["input"])["questions"]) ? block["input"]["questions"] : [] };
+      const type = string10(entry["type"]);
+      for (const raw of Array.isArray(object6(entry["message"])["content"]) ? entry["message"]["content"] : []) {
+        const block = object6(raw);
+        if (type === "assistant" && block["type"] === "tool_use" && block["name"] === "AskUserQuestion") asked = { id: string10(block["id"]), questions: Array.isArray(object6(block["input"])["questions"]) ? block["input"]["questions"] : [] };
         else if (type === "user" && block["type"] === "tool_result" && asked !== void 0 && block["tool_use_id"] === asked.id) asked = void 0;
       }
       if (type === "cost-state") {
@@ -2377,14 +2516,14 @@ function holdTmux(runtime, options, hear, left, sent = () => {
         blocked = true;
         activity = true;
       }
-      const model = type === "assistant" ? string9(object5(entry["message"])["model"]) : "";
+      const model = type === "assistant" ? string10(object6(entry["message"])["model"]) : "";
       if (type === "assistant" && parsed.items.length > 0) activity = true;
       if (!turn && parsed.items.some((item) => item.kind === "theirs")) {
         turn = true;
         emit([], [], [{ kind: "begun" }]);
       }
       if (type === "assistant" && entry["isApiErrorMessage"] === true) {
-        failure = string9(object5(entry["message"])["content"]?.find?.((part) => part.type === "text")?.text) || "Claude Code API request failed.";
+        failure = string10(object6(entry["message"])["content"]?.find?.((part) => part.type === "text")?.text) || "Claude Code API request failed.";
         activity = true;
       } else if (model !== "" && model !== "<synthetic>") failure = "";
       emit(parsed.items, parsed.gone, [...parsed.signals.filter((signal) => signal.kind !== "ended" && signal.kind !== "asks"), ...model === "" || model === "<synthetic>" ? [] : [{ kind: "model", model }]]);
@@ -2398,11 +2537,11 @@ function holdTmux(runtime, options, hear, left, sent = () => {
   };
   const imagesIn = async (images) => {
     if (images.length === 0) return [];
-    imagesDirectory ??= await mkdtemp(join7(tmpdir(), "claude-images-"));
+    imagesDirectory ??= await mkdtemp(join8(tmpdir(), "claude-images-"));
     const extensions = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp" };
     const paths = [];
     for (const image of images) {
-      const path = join7(imagesDirectory, `${randomUUID2()}${extensions[image.media] ?? ".img"}`);
+      const path = join8(imagesDirectory, `${randomUUID2()}${extensions[image.media] ?? ".img"}`);
       await writeFile2(path, Buffer.from(image.data, "base64"), { mode: 384, flag: "wx" });
       paths.push(path);
     }
@@ -2519,8 +2658,8 @@ function holdTmux(runtime, options, hear, left, sent = () => {
     }
     const env = environment();
     const omitted = [...OFF_PLAN2, ...Object.keys(planOnly2()).filter((key) => key.startsWith("GECKIT_"))];
-    const config = env.CLAUDE_CONFIG_DIR ?? join7(homedir7(), ".claude");
-    const settings = runtime.launchSettings === void 0 ? JSON.stringify({ claudeMdExcludes: [join7(config, "GECKIT.md")] }) : await runtime.launchSettings(options, env);
+    const config = env.CLAUDE_CONFIG_DIR ?? join8(homedir8(), ".claude");
+    const settings = runtime.launchSettings === void 0 ? JSON.stringify({ claudeMdExcludes: [join8(config, "GECKIT.md")] }) : await runtime.launchSettings(options, env);
     const launch = ["exec", "env", ...omitted.flatMap((key) => ["-u", key]), `PATH=${env.PATH ?? ""}`, ...env.CLAUDE_CONFIG_DIR === void 0 ? [] : [`CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`], claudeCommand2(env), ...terminalArgs(recovering && path !== void 0 ? { ...options, resume: true } : options, settings)].map(quote).join(" ");
     if (ended2 || stopping) return;
     await tmux(["new-session", "-d", "-s", name, "-x", "140", "-y", "50", "-c", options.root, launch, ";", "set-option", "-p", "-t", name, "remain-on-exit", "on"]);
@@ -2721,7 +2860,7 @@ function holdTmux(runtime, options, hear, left, sent = () => {
         if (distance !== 0) await delay(100);
         if (typed2 !== void 0) {
           await tmux(["send-keys", "-t", name, "C-u"]);
-          await keys(string9(typed2), void 0, !screen.multiple);
+          await keys(string10(typed2), void 0, !screen.multiple);
           if (screen.multiple) {
             await tmux(["send-keys", "-t", name, "Down"]);
             await delay(100);
@@ -2785,13 +2924,13 @@ function planNow(plan2, now) {
   }
   return shown2;
 }
-function usageReader(runtime, { name = "geckit-claude-usage", folder = join7(tmpdir(), "geckit-claude-usage"), every = () => (15 + Math.random() * 15) * 6e4, log = () => {
+function usageReader(runtime, { name = "geckit-claude-usage", folder = join8(tmpdir(), "geckit-claude-usage"), every = () => (15 + Math.random() * 15) * 6e4, log = () => {
 } } = {}) {
   const { claudeCommand: claudeCommand2, OFF_PLAN: OFF_PLAN2, planOnly: planOnly2 } = runtime;
   const environment = () => Object.fromEntries(Object.entries(planOnly2()).filter(([key]) => !key.startsWith("GECKIT_")));
   const program = runtime.tmux ?? findTmux;
   const tmux = (args) => program().then(({ file, server }) => new Promise((resolve2, reject) => {
-    execFile4(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
+    execFile5(file, [...server, ...args], { env: environment(), windowsHide: true }, (error, stdout, stderr) => {
       if (error !== null) reject(new Error(stderr.trim() || error.message));
       else resolve2(stdout.trim());
     });
@@ -2891,12 +3030,13 @@ async function create(context = {}) {
   await refresh().catch(() => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(planOnly());
+  const quota = quotaReader({ connection, log });
   let browser;
   let settingsWritten = false;
   const runtime = { ...claude_runtime_exports, launchSettings: async (_options, env) => {
     const found = await refresh();
     if (found.apiKey === void 0) throw new Error(KEY_MISSING);
-    const path = await writeSettings(found, join7(env.CLAUDE_CONFIG_DIR ?? join7(homedir7(), ".claude"), "GECKIT.md"));
+    const path = await writeSettings(found, join8(env.CLAUDE_CONFIG_DIR ?? join8(homedir8(), ".claude"), "GECKIT.md"));
     settingsWritten = true;
     return path;
   } };
@@ -2930,7 +3070,7 @@ async function create(context = {}) {
     models: async () => qwenModels(await refresh()),
     limits: async (models) => {
       const found = await refresh();
-      return { windows: new Map(models.map((model) => [model, found.contextTokens])) };
+      return { windows: new Map(models.map((model) => [model, found.contextTokens])), ...await quota.plan() };
     },
     list: async (roots, include) => {
       const rows = [];
@@ -2990,8 +3130,7 @@ async function create(context = {}) {
     },
     hold: (options, hear, left) => holdTmux(runtime, { ...options, id: native(options.id), ...options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }, ...browser === void 0 ? {} : { browser } }, (heard) => {
       hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });
-    }, left, () => {
-    }, log)
+    }, left, () => quota.sent(), log)
   };
 }
 export {
