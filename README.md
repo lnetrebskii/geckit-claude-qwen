@@ -54,9 +54,9 @@ The pane cannot inherit GeckIt's environment (a running tmux server keeps its ow
 - `modelPicker`: the catalog below, replacing Claude's built-in options;
 - `claudeMdExcludes`: the global `GECKIT.md` of the Claude config dir.
 
-The token never appears in a command line, in tmux metadata or in logs. The file is written when the provider loads, refreshed at each session start and removed when the provider is disposed.
+The token never appears in a command line, in tmux metadata or in logs. The file is written when the provider loads, refreshed at each session start and removed when the provider is disposed. Your own `~/.claude` settings, hooks, permissions and authentication files are only read; conversation history lives in the same `~/.claude/projects` as ordinary Claude, so terminal conversations appear in GeckIt and can be resumed here.
 
-Auto mode is started as `default`: its safety check runs on Anthropic's servers and does not get through the Qwen gateway, so Claude Code would stop on an "Auto mode can't check actions in this session" screen that GeckIt cannot answer and the conversation would look hung. In `default` such actions arrive in GeckIt as ordinary permission questions. Your own `~/.claude` settings, hooks, permissions and authentication files are only read; conversation history lives in the same `~/.claude/projects` as ordinary Claude, so terminal conversations appear in GeckIt and can be resumed here.
+Auto mode is not used: the settings file sets `permissions.defaultMode` to `default` (it outranks a user-level `defaultMode: "auto"`, also in the terminal resume command) and GeckIt's auto mode is started as `default`, because auto mode's safety check runs on Anthropic's servers and does not get through the Qwen gateway, so Claude Code would stop on an "Auto mode can't check actions in this session" screen that GeckIt cannot answer and the conversation would look hung. In `default` such actions arrive in GeckIt as ordinary permission questions.
 
 ## Terminal handover
 

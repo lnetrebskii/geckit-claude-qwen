@@ -99,6 +99,7 @@ test('settings carry the connection privately and are removed on dispose', async
     const settings = JSON.parse(await readFile(path, 'utf8'))
     assert.deepEqual(settings.claudeMdExcludes, ['/config/GECKIT.md'])
     assert.equal(settings.modelPicker.replaceBuiltInOptions, true)
+    assert.equal(settings.permissions.defaultMode, 'default')
     assert.deepEqual(settings.modelPicker.options, CATALOG)
     assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'env-key')
     assert.equal((await stat(path)).mode & 0o777, 0o600)

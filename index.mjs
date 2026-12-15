@@ -2168,6 +2168,11 @@ async function writeSettings(found, geckitMd) {
   const settings = {
     claudeMdExcludes: [geckitMd],
     modelPicker: { replaceBuiltInOptions: true, options: found.models },
+    // Auto mode's safety check runs on Anthropic's servers and cannot pass the Qwen gateway;
+    // Claude Code then stops on a screen that waits for a key. A user-level defaultMode "auto"
+    // outranks `--permission-mode default` and applies to the terminal resume command, so this
+    // file sets the default itself. An explicit non-default --permission-mode still wins.
+    permissions: { defaultMode: "default" },
     env: qwenEnv(found)
   };
   await writeFile(path, JSON.stringify(settings), { mode: 384 });
