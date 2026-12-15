@@ -12,6 +12,7 @@ import { backgroundDiscovery } from "./background-discovery.mjs";
 import { findTmux, locateTmux } from "./tmux-binary.mjs";
 import { KEY_MISSING, connection as qwenConnection, qwenEnv, qwenModels, removeSettings, writeSettings } from "./qwen-config.mjs";
 import { quotaReader } from "./qwen-quota.mjs";
+import { ownedSessions } from "./qwen-sessions.mjs";
 const FAMILY = "plugin:claude-qwen";
 const mirror = (id) => id.startsWith(`${FAMILY}:`) ? id : `${FAMILY}:${id}`;
 const native = (id) => id.startsWith(`${FAMILY}:`) ? id.slice(FAMILY.length + 1) : id;
@@ -708,6 +709,12 @@ async function create(context = {}) {
   // without it limits stay context-only. Gated like the upstream usage reader: an initial
   // check, then after a sent message and a randomized 15-30 min cooldown.
   const quota = quotaReader({ connection: qwenConnection, log });
+  // Only sessions this provider created, forked or launched; ~/.claude holds every Claude Code transcript.
+  const owned = ownedSessions();
+  const mine = async (rows) => {
+    const ids = await owned.ids();
+    return rows.filter((row) => ids.has(native(row.id)));
+  };
   let browser;
   let settingsWritten = false;
   const runtime = { ...claude, launchSettings: async (_options, env) => {
@@ -737,8 +744,10 @@ async function create(context = {}) {
     list: async (roots, include) => {
       const rows = [];
       const paths = new Set();
+      const ids = await owned.ids();
+      const wanted = (id) => ids.has(id) && (include === undefined || include(id));
       for (const root of roots) {
-        for (const { below, ...row } of await claude.listClaude(root, include).catch(() => [])) {
+        for (const { below, ...row } of await claude.listClaude(root, wanted).catch(() => [])) {
           const folder = below ?? root;
           const path = await claude.claudeFile(folder, row.id);
           if (path !== undefined) paths.add(path);
@@ -759,15 +768,24 @@ async function create(context = {}) {
         return undefined;
       }
     }))).filter((row) => row !== undefined),
-    search: async (roots, asked) => (await claude.searchClaude(roots, asked)).map((row) => ({ ...row, id: mirror(row.id) })),
-    hidden: async (from, to, include) => (await claude.everyClaude(from, to, (id) => include(mirror(id)))).map((row) => ({ ...row, id: mirror(row.id) })),
-    create: async () => mirror(randomUUID()),
+    search: async (roots, asked) => (await mine(await claude.searchClaude(roots, asked))).map((row) => ({ ...row, id: mirror(row.id) })),
+    hidden: async (from, to, include) => {
+      const ids = await owned.ids();
+      return (await claude.everyClaude(from, to, (id) => ids.has(id) && include(mirror(id)))).map((row) => ({ ...row, id: mirror(row.id) }));
+    },
+    create: async () => {
+      const id = randomUUID();
+      await owned.add(id);
+      return mirror(id);
+    },
     fork: async (root, id, at) => {
       const thread = native(id);
       const point = await claude.forkPoint(root, thread, at).catch(() => void 0);
       const items = (await claude.readClaudeSession(root, thread).catch(() => void 0))?.items ?? [];
       const upTo = items.findLastIndex((item) => "at" in item && item.at !== void 0 && item.at <= at);
-      return { id: mirror(randomUUID()), fork: { from: mirror(thread), ...point === void 0 ? {} : { at: point } }, begun: false, items: items.slice(0, upTo + 1) };
+      const forked = randomUUID();
+      await owned.add(forked);
+      return { id: mirror(forked), fork: { from: mirror(thread), ...point === void 0 ? {} : { at: point } }, begun: false, items: items.slice(0, upTo + 1) };
     },
     has: async (root, id) => await claude.claudeFile(root, native(id)) !== void 0,
     recent: (root, id, count) => claude.readRecentClaudeSession(root, native(id), count),
@@ -783,9 +801,10 @@ async function create(context = {}) {
     correct: async () => ({ ok: false, error: "Claude Qwen correction is not available." }),
     delete: (root, id) => claude.deleteClaude(root, native(id)),
     dispose: () => { log("info", "provider.disposed"); claude.setQwenEnv(void 0); if (settingsWritten) void removeSettings(); },
-    hold: (options, hear, left) => holdTmux(runtime, { ...options, id: native(options.id), ...(options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }), ...(browser === void 0 ? {} : { browser }) }, (heard) => {
+    hold: (options, hear, left) => (void owned.add(native(options.id)), holdTmux(runtime, { ...options, id: native(options.id), ...(options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }), ...(browser === void 0 ? {} : { browser }) }, (heard) => {
+      for (const signal of heard.signals) if (signal.kind === "started" && typeof signal.session === "string") void owned.add(native(signal.session));
       hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });
-    }, left, () => quota.sent(), log)
+    }, left, () => quota.sent(), log))
   };
 }
 export { create, holdTmux, locateTmux, planNow, questionText, terminalArgs, terminalScreen, usageReader, usageScreen };

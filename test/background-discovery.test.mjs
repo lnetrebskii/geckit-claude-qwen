@@ -126,12 +126,16 @@ test('one notice that ends several shell tasks stops every one of them', async (
 test('serves eligible summaries before discovery and supports older hosts in the same bundle', async () => {
   const config = await mkdtemp('/private/tmp/discovery-list-')
   const previous = process.env.CLAUDE_CONFIG_DIR
+  const previousXdg = process.env.XDG_CONFIG_HOME
   process.env.CLAUDE_CONFIG_DIR = config
+  process.env.XDG_CONFIG_HOME = join(config, 'xdg')
   const project = '/work/test'
   const files = join(config, 'projects', '-work-test')
   const asked = entry(base, 'user', { cwd: project, message: { content: 'Fixture conversation' } })
   try {
     await mkdir(files, { recursive: true })
+    await mkdir(join(config, 'xdg', 'geckit-claude-qwen'), { recursive: true })
+    await writeFile(join(config, 'xdg', 'geckit-claude-qwen', 'sessions.json'), JSON.stringify({ ids: ['owned', 'external'] }))
     await writeFile(join(files, 'owned.jsonl'), lines([asked, launch(base + 1, 'one'), done(base + 2, 'one')]))
     await writeFile(join(files, 'external.jsonl'), lines([asked]))
     process.env.QWEN_API_KEY = 'test-key'
@@ -146,6 +150,46 @@ test('serves eligible summaries before discovery and supports older hosts in the
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = previous
+    if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = previousXdg
+    await rm(config, { recursive: true, force: true })
+  }
+})
+
+test('lists, searches and reveals only the sessions Claude Qwen created, not every Claude Code transcript', async () => {
+  const config = await mkdtemp('/private/tmp/discovery-owned-')
+  const previous = process.env.CLAUDE_CONFIG_DIR
+  const previousXdg = process.env.XDG_CONFIG_HOME
+  process.env.CLAUDE_CONFIG_DIR = config
+  process.env.XDG_CONFIG_HOME = join(config, 'xdg')
+  const project = '/work/shared'
+  const files = join(config, 'projects', '-work-shared')
+  const asked = entry(base, 'user', { cwd: project, message: { content: 'Shared fixture words' } })
+  try {
+    await mkdir(files, { recursive: true })
+    await writeFile(join(files, 'plain-claude.jsonl'), lines([asked]))
+    process.env.QWEN_API_KEY = 'test-key'
+    const plugin = await create()
+    assert.deepEqual(await plugin.list([project]), [])
+    assert.deepEqual(await plugin.search([project], 'shared fixture'), [])
+    assert.deepEqual(await plugin.hidden(0, Number.MAX_SAFE_INTEGER, () => true), [])
+
+    const made = await plugin.create()
+    assert.match(made, /^plugin:claude-qwen:/)
+    const mine = made.slice('plugin:claude-qwen:'.length)
+    await writeFile(join(files, `${mine}.jsonl`), lines([asked]))
+    assert.deepEqual((await plugin.list([project])).map(row => row.id), [made])
+    assert.deepEqual((await plugin.search([project], 'shared fixture')).map(row => row.id), [made])
+
+    const again = await create()
+    assert.deepEqual((await again.list([project])).map(row => row.id), [made], 'the registry survives a provider restart')
+    again.dispose()
+    plugin.dispose()
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = previous
+    if (previousXdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = previousXdg
     await rm(config, { recursive: true, force: true })
   }
 })

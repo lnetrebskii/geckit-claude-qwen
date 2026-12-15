@@ -8,6 +8,7 @@ This repository is forked from https://github.com/anetrebskii/geckit-claude-tmux
 
 - `src/qwen-config.mjs` (new): key sources (config file, environment, macOS keychain), the model catalog, and the private `--settings` file carrying the Qwen endpoint environment.
 - `src/qwen-quota.mjs` (new): optional Token Plan quota reading through the official Bailian CLI (`bl usage token-plan --output json`), gated like the upstream usage reader (initial check, then sent message + randomized 15–30 min cooldown); graceful context-only fallback without `bl`.
+- `src/qwen-sessions.mjs` (new): registry of the session IDs this provider created, forked or launched (`$XDG_CONFIG_HOME/geckit-claude-qwen/sessions.json`, default `~/.config/...`). `~/.claude/projects` is shared with the plain Claude providers, so `list`, `search` and `hidden` return only registered sessions; without it every Claude Code transcript showed up as a Qwen conversation.
 - `src/claude-runtime.mjs`: `setQwenEnv` overlay applied in `planOnly()` so direct claude spawns (version, MCP, browsers) start authenticated against the Qwen endpoint.
 - `src/provider.mjs`: `plugin:claude-qwen` identity and session-ID namespacing; `launchSettings` hook in `holdTmux` (tests keep the inline-JSON fallback); API-key account instead of `claude auth status`; static models instead of `claudeModels`; no `/usage` plan session — `limits` merges the optional quota reader instead; settings file removed on dispose.
 - `geckit-plugin.json`, `package.json`, `README.md`, tests: identity and expectations.

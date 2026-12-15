@@ -6,12 +6,12 @@ var __export = (target, all) => {
 
 // src/provider.mjs
 import { execFile as execFile5 } from "node:child_process";
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createInterface as createInterface4 } from "node:readline";
-import { mkdir as mkdir2, mkdtemp, open as open5, rm as rm3, stat as stat3, writeFile as writeFile2 } from "node:fs/promises";
-import { homedir as homedir8, tmpdir } from "node:os";
-import { join as join8 } from "node:path";
+import { mkdir as mkdir3, mkdtemp, open as open5, rm as rm3, stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
+import { homedir as homedir9, tmpdir } from "node:os";
+import { join as join9 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 // src/claude-runtime.mjs
@@ -2311,6 +2311,43 @@ function quotaReader({ connection: connection2, log = () => {
   };
 }
 
+// src/qwen-sessions.mjs
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { mkdir as mkdir2, readFile as readFile3, rename as rename2, writeFile as writeFile2 } from "node:fs/promises";
+import { homedir as homedir8 } from "node:os";
+import { dirname as dirname2, join as join8 } from "node:path";
+function sessionsFile() {
+  const xdg = typeof process.env.XDG_CONFIG_HOME === "string" ? process.env.XDG_CONFIG_HOME : "";
+  return join8(xdg === "" ? join8(homedir8(), ".config") : xdg, "geckit-claude-qwen", "sessions.json");
+}
+function ownedSessions(path = sessionsFile()) {
+  let loaded;
+  let writing = Promise.resolve();
+  const load = () => loaded ??= readFile3(path, "utf8").then((text2) => {
+    const ids = JSON.parse(text2)?.ids;
+    return new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === "string" && id !== "") : []);
+  }).catch(() => /* @__PURE__ */ new Set());
+  const save = (ids) => writing = writing.then(async () => {
+    await mkdir2(dirname2(path), { recursive: true });
+    const temporary = `${path}.${randomUUID2()}.tmp`;
+    await writeFile2(temporary, `${JSON.stringify({ ids: [...ids] }, null, 1)}
+`);
+    await rename2(temporary, path);
+  }).catch(() => void 0);
+  return {
+    // A fresh Set read once per provider; later adds keep it current.
+    ids: load,
+    has: async (id) => (await load()).has(id),
+    add: async (id) => {
+      const ids = await load();
+      if (typeof id !== "string" || id === "" || ids.has(id)) return;
+      ids.add(id);
+      await save(ids);
+    },
+    flushed: () => writing
+  };
+}
+
 // src/provider.mjs
 var FAMILY = "plugin:claude-qwen";
 var mirror = (id) => id.startsWith(`${FAMILY}:`) ? id : `${FAMILY}:${id}`;
@@ -2426,7 +2463,7 @@ function holdTmux(runtime, options, hear, left, sent = () => {
     if (input !== void 0) child.stdin?.end(input);
   }));
   if (process.platform === "win32" || options.root.startsWith("ssh://")) throw new Error("tmux mode is available for local macOS and Linux projects.");
-  const name = `claude-${options.id.slice(0, 8)}-${randomUUID2().slice(0, 8)}`;
+  const name = `claude-${options.id.slice(0, 8)}-${randomUUID3().slice(0, 8)}`;
   const alive = () => tmux(["display-message", "-p", "-t", name, "#{pane_dead}"]).then((dead) => dead !== "1", () => false);
   const state = claudeState2(options.root);
   let offset = 0;
@@ -2537,12 +2574,12 @@ function holdTmux(runtime, options, hear, left, sent = () => {
   };
   const imagesIn = async (images) => {
     if (images.length === 0) return [];
-    imagesDirectory ??= await mkdtemp(join8(tmpdir(), "claude-images-"));
+    imagesDirectory ??= await mkdtemp(join9(tmpdir(), "claude-images-"));
     const extensions = { "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp" };
     const paths = [];
     for (const image of images) {
-      const path = join8(imagesDirectory, `${randomUUID2()}${extensions[image.media] ?? ".img"}`);
-      await writeFile2(path, Buffer.from(image.data, "base64"), { mode: 384, flag: "wx" });
+      const path = join9(imagesDirectory, `${randomUUID3()}${extensions[image.media] ?? ".img"}`);
+      await writeFile3(path, Buffer.from(image.data, "base64"), { mode: 384, flag: "wx" });
       paths.push(path);
     }
     return paths;
@@ -2556,7 +2593,7 @@ function holdTmux(runtime, options, hear, left, sent = () => {
     const question = questionText(screen, asked);
     if (pending?.signature === screen.signature && pending.question === question) return;
     resolveQuestion();
-    pending = { ...screen, question, id: `terminal:${randomUUID2()}` };
+    pending = { ...screen, question, id: `terminal:${randomUUID3()}` };
     emit([], [], [{ kind: "asks", ask: pending.id, wanted: { kind: "question", question, choices: screen.options.map((option) => option.label) } }]);
   };
   const confirmTrust = async (screen) => {
@@ -2658,8 +2695,8 @@ function holdTmux(runtime, options, hear, left, sent = () => {
     }
     const env = environment();
     const omitted = [...OFF_PLAN2, ...Object.keys(planOnly2()).filter((key) => key.startsWith("GECKIT_"))];
-    const config = env.CLAUDE_CONFIG_DIR ?? join8(homedir8(), ".claude");
-    const settings = runtime.launchSettings === void 0 ? JSON.stringify({ claudeMdExcludes: [join8(config, "GECKIT.md")] }) : await runtime.launchSettings(options, env);
+    const config = env.CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude");
+    const settings = runtime.launchSettings === void 0 ? JSON.stringify({ claudeMdExcludes: [join9(config, "GECKIT.md")] }) : await runtime.launchSettings(options, env);
     const launch = ["exec", "env", ...omitted.flatMap((key) => ["-u", key]), `PATH=${env.PATH ?? ""}`, ...env.CLAUDE_CONFIG_DIR === void 0 ? [] : [`CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`], claudeCommand2(env), ...terminalArgs(recovering && path !== void 0 ? { ...options, resume: true } : options, settings)].map(quote).join(" ");
     if (ended2 || stopping) return;
     await tmux(["new-session", "-d", "-s", name, "-x", "140", "-y", "50", "-c", options.root, launch, ";", "set-option", "-p", "-t", name, "remain-on-exit", "on"]);
@@ -2715,7 +2752,7 @@ function holdTmux(runtime, options, hear, left, sent = () => {
       await delay(typingDelay());
     }
     if (pasteAt < characters.length) {
-      const buffer = `geckit-${randomUUID2()}`;
+      const buffer = `geckit-${randomUUID3()}`;
       try {
         await ready?.();
         await tmux(["load-buffer", "-b", buffer, "-"], characters.slice(pasteAt).join(""));
@@ -2924,7 +2961,7 @@ function planNow(plan2, now) {
   }
   return shown2;
 }
-function usageReader(runtime, { name = "geckit-claude-usage", folder = join8(tmpdir(), "geckit-claude-usage"), every = () => (15 + Math.random() * 15) * 6e4, log = () => {
+function usageReader(runtime, { name = "geckit-claude-usage", folder = join9(tmpdir(), "geckit-claude-usage"), every = () => (15 + Math.random() * 15) * 6e4, log = () => {
 } } = {}) {
   const { claudeCommand: claudeCommand2, OFF_PLAN: OFF_PLAN2, planOnly: planOnly2 } = runtime;
   const environment = () => Object.fromEntries(Object.entries(planOnly2()).filter(([key]) => !key.startsWith("GECKIT_")));
@@ -2945,7 +2982,7 @@ function usageReader(runtime, { name = "geckit-claude-usage", folder = join8(tmp
   const read2 = async (checkId) => {
     if (await tmux(["has-session", "-t", name]).then(() => true, () => false)) await tmux(["send-keys", "-t", name, "Escape"]);
     else {
-      await mkdir2(folder, { recursive: true });
+      await mkdir3(folder, { recursive: true });
       const env = environment();
       const omitted = [...OFF_PLAN2, ...Object.keys(planOnly2()).filter((key) => key.startsWith("GECKIT_"))];
       const launch = ["exec", "env", ...omitted.flatMap((key) => ["-u", key]), `PATH=${env.PATH ?? ""}`, ...env.CLAUDE_CONFIG_DIR === void 0 ? [] : [`CLAUDE_CONFIG_DIR=${env.CLAUDE_CONFIG_DIR}`], claudeCommand2(env)].map(quote).join(" ");
@@ -3031,12 +3068,17 @@ async function create(context = {}) {
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(planOnly());
   const quota = quotaReader({ connection, log });
+  const owned = ownedSessions();
+  const mine = async (rows) => {
+    const ids = await owned.ids();
+    return rows.filter((row) => ids.has(native(row.id)));
+  };
   let browser;
   let settingsWritten = false;
   const runtime = { ...claude_runtime_exports, launchSettings: async (_options, env) => {
     const found = await refresh();
     if (found.apiKey === void 0) throw new Error(KEY_MISSING);
-    const path = await writeSettings(found, join8(env.CLAUDE_CONFIG_DIR ?? join8(homedir8(), ".claude"), "GECKIT.md"));
+    const path = await writeSettings(found, join9(env.CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md"));
     settingsWritten = true;
     return path;
   } };
@@ -3075,8 +3117,10 @@ async function create(context = {}) {
     list: async (roots, include) => {
       const rows = [];
       const paths = /* @__PURE__ */ new Set();
+      const ids = await owned.ids();
+      const wanted = (id) => ids.has(id) && (include === void 0 || include(id));
       for (const root of roots) {
-        for (const { below, ...row } of await listClaude(root, include).catch(() => [])) {
+        for (const { below, ...row } of await listClaude(root, wanted).catch(() => [])) {
           const folder = below ?? root;
           const path = await claudeFile(folder, row.id);
           if (path !== void 0) paths.add(path);
@@ -3097,15 +3141,24 @@ async function create(context = {}) {
         return void 0;
       }
     }))).filter((row) => row !== void 0),
-    search: async (roots, asked) => (await searchClaude(roots, asked)).map((row) => ({ ...row, id: mirror(row.id) })),
-    hidden: async (from, to, include) => (await everyClaude(from, to, (id) => include(mirror(id)))).map((row) => ({ ...row, id: mirror(row.id) })),
-    create: async () => mirror(randomUUID2()),
+    search: async (roots, asked) => (await mine(await searchClaude(roots, asked))).map((row) => ({ ...row, id: mirror(row.id) })),
+    hidden: async (from, to, include) => {
+      const ids = await owned.ids();
+      return (await everyClaude(from, to, (id) => ids.has(id) && include(mirror(id)))).map((row) => ({ ...row, id: mirror(row.id) }));
+    },
+    create: async () => {
+      const id = randomUUID3();
+      await owned.add(id);
+      return mirror(id);
+    },
     fork: async (root, id, at2) => {
       const thread = native(id);
       const point = await forkPoint(root, thread, at2).catch(() => void 0);
       const items = (await readClaudeSession(root, thread).catch(() => void 0))?.items ?? [];
       const upTo = items.findLastIndex((item) => "at" in item && item.at !== void 0 && item.at <= at2);
-      return { id: mirror(randomUUID2()), fork: { from: mirror(thread), ...point === void 0 ? {} : { at: point } }, begun: false, items: items.slice(0, upTo + 1) };
+      const forked = randomUUID3();
+      await owned.add(forked);
+      return { id: mirror(forked), fork: { from: mirror(thread), ...point === void 0 ? {} : { at: point } }, begun: false, items: items.slice(0, upTo + 1) };
     },
     has: async (root, id) => await claudeFile(root, native(id)) !== void 0,
     recent: (root, id, count) => readRecentClaudeSession(root, native(id), count),
@@ -3128,9 +3181,10 @@ async function create(context = {}) {
       setQwenEnv(void 0);
       if (settingsWritten) void removeSettings();
     },
-    hold: (options, hear, left) => holdTmux(runtime, { ...options, id: native(options.id), ...options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }, ...browser === void 0 ? {} : { browser } }, (heard) => {
+    hold: (options, hear, left) => (void owned.add(native(options.id)), holdTmux(runtime, { ...options, id: native(options.id), ...options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }, ...browser === void 0 ? {} : { browser } }, (heard) => {
+      for (const signal of heard.signals) if (signal.kind === "started" && typeof signal.session === "string") void owned.add(native(signal.session));
       hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });
-    }, left, () => quota.sent(), log)
+    }, left, () => quota.sent(), log))
   };
 }
 export {
