@@ -2356,9 +2356,10 @@ var typingDelay = () => 15 + Math.floor(Math.random() * 31);
 var object6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 var string10 = (value) => typeof value === "string" ? value : "";
 var quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+var terminalMode = (mode) => mode === "auto" ? "default" : mode;
 var terminalArgs = (options, settings) => [
   "--permission-mode",
-  options.mode,
+  terminalMode(options.mode),
   "--settings",
   settings,
   ...options.model === void 0 ? [] : ["--model", options.model],
@@ -3060,11 +3061,15 @@ async function create(context = {}) {
   };
   log("info", "provider.created");
   const refresh = async () => {
-    const found = await connection();
-    setQwenEnv(found.apiKey === void 0 ? void 0 : qwenEnv(found));
-    return found;
+    const found2 = await connection();
+    setQwenEnv(found2.apiKey === void 0 ? void 0 : qwenEnv(found2));
+    return found2;
   };
-  await refresh().catch(() => void 0);
+  let settingsWritten = false;
+  const found = await refresh().catch(() => void 0);
+  if (found?.apiKey !== void 0) await writeSettings(found, join9(planOnly().CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md")).then(() => {
+    settingsWritten = true;
+  }, () => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(planOnly());
   const quota = quotaReader({ connection, log });
@@ -3074,11 +3079,10 @@ async function create(context = {}) {
     return rows.filter((row) => ids.has(native(row.id)));
   };
   let browser;
-  let settingsWritten = false;
   const runtime = { ...claude_runtime_exports, launchSettings: async (_options, env) => {
-    const found = await refresh();
-    if (found.apiKey === void 0) throw new Error(KEY_MISSING);
-    const path = await writeSettings(found, join9(env.CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md"));
+    const found2 = await refresh();
+    if (found2.apiKey === void 0) throw new Error(KEY_MISSING);
+    const path = await writeSettings(found2, join9(env.CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md"));
     settingsWritten = true;
     return path;
   } };
@@ -3104,15 +3108,15 @@ async function create(context = {}) {
       browser = given;
     },
     account: async () => {
-      const found = await refresh();
+      const found2 = await refresh();
       const program = await claudeProgram().catch(() => void 0);
-      return { here: program !== void 0, signedIn: found.apiKey !== void 0, ...found.apiKey === void 0 ? {} : { key: true }, provider: FAMILY };
+      return { here: program !== void 0, signedIn: found2.apiKey !== void 0, ...found2.apiKey === void 0 ? {} : { key: true }, provider: FAMILY };
     },
     program: () => claudeProgram(),
     models: async () => qwenModels(await refresh()),
     limits: async (models) => {
-      const found = await refresh();
-      return { windows: new Map(models.map((model) => [model, found.contextTokens])), ...await quota.plan() };
+      const found2 = await refresh();
+      return { windows: new Map(models.map((model) => [model, found2.contextTokens])), ...await quota.plan() };
     },
     list: async (roots, include) => {
       const rows = [];
@@ -3194,6 +3198,7 @@ export {
   planNow,
   questionText,
   terminalArgs,
+  terminalMode,
   terminalScreen,
   usageReader,
   usageScreen

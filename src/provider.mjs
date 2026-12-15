@@ -21,8 +21,13 @@ const object = (value) => typeof value === "object" && value !== null && !Array.
 const string = (value) => typeof value === "string" ? value : "";
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
 // settings is the --settings value: a private file path (Qwen launch) or inline JSON (tests).
+// Auto mode's safety check runs on Anthropic's servers and never gets through the Qwen gateway:
+// Claude Code then stops on an "Auto mode can't check actions" screen that waits for a key and
+// is not a question GeckIt can relay, so the session looks hung. Run auto as default instead:
+// actions that need the check become ordinary permission questions.
+const terminalMode = (mode) => mode === "auto" ? "default" : mode;
 const terminalArgs = (options, settings) => [
-  "--permission-mode", options.mode,
+  "--permission-mode", terminalMode(options.mode),
   "--settings", settings,
   ...options.model === void 0 ? [] : ["--model", options.model],
   ...options.resume ? ["--resume", options.id] : ["--session-id", options.id],
@@ -702,7 +707,11 @@ async function create(context = {}) {
     claude.setQwenEnv(found.apiKey === void 0 ? void 0 : qwenEnv(found));
     return found;
   };
-  await refresh().catch(() => void 0);
+  let settingsWritten = false;
+  const found = await refresh().catch(() => void 0);
+  // Written at load so "Copy terminal command" (the manifest's resumeCommand) can resume through
+  // it even for conversations this provider has not started since GeckIt opened.
+  if (found?.apiKey !== void 0) await writeSettings(found, join(claude.planOnly().CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "GECKIT.md")).then(() => { settingsWritten = true; }, () => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(claude.planOnly());
   // Token Plan quotas come from the official Bailian CLI when it is installed and logged in;
@@ -716,7 +725,6 @@ async function create(context = {}) {
     return rows.filter((row) => ids.has(native(row.id)));
   };
   let browser;
-  let settingsWritten = false;
   const runtime = { ...claude, launchSettings: async (_options, env) => {
     const found = await refresh();
     if (found.apiKey === void 0) throw new Error(KEY_MISSING);
@@ -807,4 +815,4 @@ async function create(context = {}) {
     }, left, () => quota.sent(), log))
   };
 }
-export { create, holdTmux, locateTmux, planNow, questionText, terminalArgs, terminalScreen, usageReader, usageScreen };
+export { create, holdTmux, locateTmux, planNow, questionText, terminalArgs, terminalMode, terminalScreen, usageReader, usageScreen };

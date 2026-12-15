@@ -9,6 +9,7 @@
     "icon": "terminal",
     "browser": "claude",
     "loginCommand": "security add-generic-password -U -s qwen-token-plan -a \"$USER\" -w",
+    "resumeCommand": "claude --settings \"${XDG_CACHE_HOME:-$([ \"$(uname)\" = Darwin ] && echo \"$HOME/Library/Caches\" || echo \"$HOME/.cache\")}/geckit-claude-qwen/settings.json\" --resume {id}",
     "planName": "",
     "localOnly": true,
     "source": "https://github.com/lnetrebskii/geckit-claude-qwen",

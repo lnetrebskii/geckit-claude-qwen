@@ -54,7 +54,13 @@ The pane cannot inherit GeckIt's environment (a running tmux server keeps its ow
 - `modelPicker`: the catalog below, replacing Claude's built-in options;
 - `claudeMdExcludes`: the global `GECKIT.md` of the Claude config dir.
 
-The token never appears in a command line, in tmux metadata or in logs. The file is removed when the provider is disposed. Your own `~/.claude` settings, hooks, permissions and authentication files are only read; conversation history lives in the same `~/.claude/projects` as ordinary Claude, so terminal conversations appear in GeckIt and can be resumed here.
+The token never appears in a command line, in tmux metadata or in logs. The file is written when the provider loads, refreshed at each session start and removed when the provider is disposed.
+
+Auto mode is started as `default`: its safety check runs on Anthropic's servers and does not get through the Qwen gateway, so Claude Code would stop on an "Auto mode can't check actions in this session" screen that GeckIt cannot answer and the conversation would look hung. In `default` such actions arrive in GeckIt as ordinary permission questions. Your own `~/.claude` settings, hooks, permissions and authentication files are only read; conversation history lives in the same `~/.claude/projects` as ordinary Claude, so terminal conversations appear in GeckIt and can be resumed here.
+
+## Terminal handover
+
+**Copy terminal command** (and opening a conversation in a terminal) gives `cd <project> && claude --settings <settings file> --resume <session>`. The command continues the conversation against the Qwen endpoint through the same private settings file, so no token lands in the clipboard or shell history. The path is resolved by the shell: `$XDG_CACHE_HOME/geckit-claude-qwen/settings.json`, otherwise `~/Library/Caches/...` on macOS and `~/.cache/...` on Linux. It works while GeckIt has the plugin loaded.
 
 ## Models
 

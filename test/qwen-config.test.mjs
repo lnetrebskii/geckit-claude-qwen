@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -113,6 +114,9 @@ test('the provider namespaces sessions and reports the Qwen catalog', async () =
   process.env.CLAUDE_CONFIG_DIR = join(box.dir, 'claude')
   try {
     const provider = await create()
+    // Written at load, for the terminal resume command.
+    const settings = join(cacheDir(), 'settings.json')
+    assert.equal((await stat(settings)).mode & 0o777, 0o600)
     assert.equal(provider.id, 'plugin:claude-qwen')
     assert.equal(provider.family, 'plugin:claude-qwen')
     assert.equal(provider.subscriptionOnly, false)
@@ -129,8 +133,43 @@ test('the provider namespaces sessions and reports the Qwen catalog', async () =
     assert.equal(account.key, true)
     assert.equal(account.provider, 'plugin:claude-qwen')
     provider.dispose()
+    for (let tries = 0; tries < 50 && await stat(settings).then(() => true, () => false); tries++) await new Promise((resolve) => setTimeout(resolve, 10))
+    await assert.rejects(stat(settings))
   } finally {
     delete process.env.CLAUDE_CONFIG_DIR
+    await box.done()
+  }
+})
+
+test('the manifest resume command continues a session through the settings file', async () => {
+  const box = await sandbox()
+  process.env.QWEN_API_KEY = 'env-key'
+  const savedHome = process.env.HOME
+  try {
+    const { resumeCommand } = JSON.parse(await readFile(new URL('../geckit-plugin.json', import.meta.url), 'utf8')).provider
+    assert.doesNotMatch(resumeCommand, /env-key/)
+    const bin = join(box.dir, 'bin')
+    await mkdir(bin, { recursive: true })
+    await writeFile(join(bin, 'claude'), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_CLAUDE_ARGS"\n')
+    await chmod(join(bin, 'claude'), 0o755)
+    // The host substitutes {id} with a single-quoted session ID.
+    const line = resumeCommand.replaceAll('{id}', "'session-uuid'")
+    const run = async () => {
+      const out = join(box.dir, 'args.txt')
+      await new Promise((resolve, reject) => execFile('/bin/sh', ['-c', line], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_CLAUDE_ARGS: out } }, (error) => error ? reject(error) : resolve()))
+      return (await readFile(out, 'utf8')).trim().split('\n')
+    }
+    // XDG_CACHE_HOME set, then the platform default under HOME.
+    for (const unsetXdg of [false, true]) {
+      if (unsetXdg) {
+        delete process.env.XDG_CACHE_HOME
+        process.env.HOME = join(box.dir, 'home')
+      }
+      const settings = await writeSettings(await connection(), '/config/GECKIT.md')
+      assert.deepEqual(await run(), ['--settings', settings, '--resume', 'session-uuid'])
+    }
+  } finally {
+    process.env.HOME = savedHome
     await box.done()
   }
 })

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { claudeState, readClaude } from '../src/claude-runtime.mjs'
-import { create, holdTmux, planNow, questionText, terminalArgs, terminalScreen, usageReader, usageScreen } from '../index.mjs'
+import { create, holdTmux, planNow, questionText, terminalArgs, terminalMode, terminalScreen, usageReader, usageScreen } from '../index.mjs'
 
 const available = (() => {
   try { execFileSync('tmux', ['-V']); return process.platform !== 'win32' }
@@ -22,6 +22,12 @@ const until = async (condition) => {
   throw new Error('Timed out waiting for Claude Code.')
 }
 const idle = '────────────────────\n❯\u00a0Try "ask anything"\n────────────────────\n  custom status line\n'
+test('runs auto mode as default: its safety check cannot pass the Qwen gateway', () => {
+  assert.equal(terminalMode('auto'), 'default')
+  assert.equal(terminalMode('acceptEdits'), 'acceptEdits')
+  const args = terminalArgs({ id: 'session', root: '/work', mode: 'auto' }, '/config')
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'default')
+})
 test('starts claude without Claude in Chrome and with the GeckIt browser plugin while the bridge is on', () => {
   const options = { id: 'session', root: '/work', mode: 'manual' }
   assert.equal(terminalArgs(options, '/config').includes('--no-chrome'), false)
