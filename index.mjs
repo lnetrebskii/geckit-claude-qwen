@@ -2172,14 +2172,15 @@ async function writeSettings(found, geckitMd) {
     // Claude Code then stops on a screen that waits for a key. A user-level defaultMode "auto"
     // outranks `--permission-mode default` and applies to the terminal resume command, so this
     // file sets the default itself. An explicit non-default --permission-mode still wins.
-    permissions: { defaultMode: "default" },
+    // disableAutoMode also removes "Yes, and switch to auto mode" from permission questions,
+    // which otherwise put a running session back into auto mode.
+    permissions: { defaultMode: "default", disableAutoMode: "disable" },
     env: qwenEnv(found)
   };
   await writeFile(path, JSON.stringify(settings), { mode: 384 });
   await chmod(path, 384);
   return path;
 }
-var removeSettings = () => rm2(join6(cacheDir(), "settings.json"), { force: true }).catch(() => void 0);
 var KEY_MISSING = 'Qwen API key is not configured. Put {"apiKey":"..."} into ~/.config/geckit-claude-qwen/config.json, or start GeckIt with QWEN_API_KEY set, or on macOS run: security add-generic-password -U -s qwen-token-plan -a "$USER" -w';
 
 // src/qwen-quota.mjs
@@ -3070,11 +3071,8 @@ async function create(context = {}) {
     setQwenEnv(found2.apiKey === void 0 ? void 0 : qwenEnv(found2));
     return found2;
   };
-  let settingsWritten = false;
   const found = await refresh().catch(() => void 0);
-  if (found?.apiKey !== void 0) await writeSettings(found, join9(planOnly().CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md")).then(() => {
-    settingsWritten = true;
-  }, () => void 0);
+  if (found?.apiKey !== void 0) await writeSettings(found, join9(planOnly().CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md")).catch(() => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(planOnly());
   const quota = quotaReader({ connection, log });
@@ -3088,7 +3086,6 @@ async function create(context = {}) {
     const found2 = await refresh();
     if (found2.apiKey === void 0) throw new Error(KEY_MISSING);
     const path = await writeSettings(found2, join9(env.CLAUDE_CONFIG_DIR ?? join9(homedir9(), ".claude"), "GECKIT.md"));
-    settingsWritten = true;
     return path;
   } };
   return {
@@ -3185,10 +3182,11 @@ async function create(context = {}) {
     browsers: async (root, pick) => root === void 0 ? void 0 : readBrowsers(root, pick),
     correct: async () => ({ ok: false, error: "Claude Qwen correction is not available." }),
     delete: (root, id) => deleteClaude(root, native(id)),
+    // The settings file stays: on a plugin reload the old instance is disposed after the new one
+    // has written it, and the terminal resume command needs it while GeckIt is closed.
     dispose: () => {
       log("info", "provider.disposed");
       setQwenEnv(void 0);
-      if (settingsWritten) void removeSettings();
     },
     hold: (options, hear, left) => (void owned.add(native(options.id)), holdTmux(runtime, { ...options, id: native(options.id), ...options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }, ...browser === void 0 ? {} : { browser } }, (heard) => {
       for (const signal of heard.signals) if (signal.kind === "started" && typeof signal.session === "string") void owned.add(native(signal.session));

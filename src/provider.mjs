@@ -10,7 +10,7 @@ import * as claude from "./claude-runtime.mjs";
 import { backgroundTasks } from "./background-tasks.mjs";
 import { backgroundDiscovery } from "./background-discovery.mjs";
 import { findTmux, locateTmux } from "./tmux-binary.mjs";
-import { KEY_MISSING, connection as qwenConnection, qwenEnv, qwenModels, removeSettings, writeSettings } from "./qwen-config.mjs";
+import { KEY_MISSING, connection as qwenConnection, qwenEnv, qwenModels, writeSettings } from "./qwen-config.mjs";
 import { quotaReader } from "./qwen-quota.mjs";
 import { ownedSessions } from "./qwen-sessions.mjs";
 const FAMILY = "plugin:claude-qwen";
@@ -707,11 +707,10 @@ async function create(context = {}) {
     claude.setQwenEnv(found.apiKey === void 0 ? void 0 : qwenEnv(found));
     return found;
   };
-  let settingsWritten = false;
   const found = await refresh().catch(() => void 0);
   // Written at load so "Copy terminal command" (the manifest's resumeCommand) can resume through
   // it even for conversations this provider has not started since GeckIt opened.
-  if (found?.apiKey !== void 0) await writeSettings(found, join(claude.planOnly().CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "GECKIT.md")).then(() => { settingsWritten = true; }, () => void 0);
+  if (found?.apiKey !== void 0) await writeSettings(found, join(claude.planOnly().CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "GECKIT.md")).catch(() => void 0);
   if (process.platform === "darwin" || process.platform === "linux") void findTmux().then(({ server }) => log("info", "tmux.found", { bundled: server.length > 0 }), (error) => log("warn", "tmux.missing", { error: error.message }));
   const discovery = backgroundDiscovery(claude.planOnly());
   // Token Plan quotas come from the official Bailian CLI when it is installed and logged in;
@@ -729,7 +728,6 @@ async function create(context = {}) {
     const found = await refresh();
     if (found.apiKey === void 0) throw new Error(KEY_MISSING);
     const path = await writeSettings(found, join(env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "GECKIT.md"));
-    settingsWritten = true;
     return path;
   } };
   return {
@@ -808,7 +806,9 @@ async function create(context = {}) {
     browsers: async (root, pick) => root === void 0 ? void 0 : claude.readBrowsers(root, pick),
     correct: async () => ({ ok: false, error: "Claude Qwen correction is not available." }),
     delete: (root, id) => claude.deleteClaude(root, native(id)),
-    dispose: () => { log("info", "provider.disposed"); claude.setQwenEnv(void 0); if (settingsWritten) void removeSettings(); },
+    // The settings file stays: on a plugin reload the old instance is disposed after the new one
+    // has written it, and the terminal resume command needs it while GeckIt is closed.
+    dispose: () => { log("info", "provider.disposed"); claude.setQwenEnv(void 0); },
     hold: (options, hear, left) => (void owned.add(native(options.id)), holdTmux(runtime, { ...options, id: native(options.id), ...(options.fork === void 0 ? {} : { fork: { ...options.fork, from: native(options.fork.from) } }), ...(browser === void 0 ? {} : { browser }) }, (heard) => {
       for (const signal of heard.signals) if (signal.kind === "started" && typeof signal.session === "string") void owned.add(native(signal.session));
       hear({ ...heard, signals: heard.signals.map((signal) => signal.kind === "started" ? { ...signal, session: mirror(signal.session) } : signal) });

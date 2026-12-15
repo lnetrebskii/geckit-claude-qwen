@@ -1,3 +1,4 @@
+import './isolate-cache.mjs'
 import assert from 'node:assert/strict'
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

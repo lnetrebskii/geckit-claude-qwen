@@ -100,6 +100,7 @@ test('settings carry the connection privately and are removed on dispose', async
     assert.deepEqual(settings.claudeMdExcludes, ['/config/GECKIT.md'])
     assert.equal(settings.modelPicker.replaceBuiltInOptions, true)
     assert.equal(settings.permissions.defaultMode, 'default')
+    assert.equal(settings.permissions.disableAutoMode, 'disable')
     assert.deepEqual(settings.modelPicker.options, CATALOG)
     assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'env-key')
     assert.equal((await stat(path)).mode & 0o777, 0o600)
@@ -134,8 +135,9 @@ test('the provider namespaces sessions and reports the Qwen catalog', async () =
     assert.equal(account.key, true)
     assert.equal(account.provider, 'plugin:claude-qwen')
     provider.dispose()
-    for (let tries = 0; tries < 50 && await stat(settings).then(() => true, () => false); tries++) await new Promise((resolve) => setTimeout(resolve, 10))
-    await assert.rejects(stat(settings))
+    // Kept for the terminal resume command and for a reloaded provider.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await stat(settings)
   } finally {
     delete process.env.CLAUDE_CONFIG_DIR
     await box.done()

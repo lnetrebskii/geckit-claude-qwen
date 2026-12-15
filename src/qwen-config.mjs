@@ -113,7 +113,9 @@ async function writeSettings(found, geckitMd) {
     // Claude Code then stops on a screen that waits for a key. A user-level defaultMode "auto"
     // outranks `--permission-mode default` and applies to the terminal resume command, so this
     // file sets the default itself. An explicit non-default --permission-mode still wins.
-    permissions: { defaultMode: "default" },
+    // disableAutoMode also removes "Yes, and switch to auto mode" from permission questions,
+    // which otherwise put a running session back into auto mode.
+    permissions: { defaultMode: "default", disableAutoMode: "disable" },
     env: qwenEnv(found),
   };
   await writeFile(path, JSON.stringify(settings), { mode: 0o600 });
